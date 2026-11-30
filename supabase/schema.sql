@@ -25,8 +25,11 @@ create table if not exists public.categories (
   name        text not null check (char_length(name) between 1 and 40),
   type        text not null check (type in ('expense','income')),
   color       text not null default '#7f8c8d',
+  icon        text,
   created_at  timestamptz not null default now()
 );
+-- (v3) ícone por categoria — para bases de dados criadas antes desta versão
+alter table public.categories add column if not exists icon text;
 
 create table if not exists public.recurring (
   id          uuid primary key default gen_random_uuid(),

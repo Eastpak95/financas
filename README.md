@@ -62,6 +62,11 @@ Assim, os links dos emails de confirmação e de recuperação da palavra-passe 
 
 ## Atualizar a aplicação
 
+**Para a versão 3 (novo design):** volta a correr o ficheiro `supabase/schema.sql` no SQL Editor do Supabase.
+Isto acrescenta a coluna dos ícones das categorias e não apaga nada. Depois, carrega no GitHub todos os
+ficheiros **exceto o `config.js`**, para manteres o teu.
+
+
 Quando mudarmos o código, substitui os ficheiros no GitHub (Upload files outra vez) e sobe a versão
 em `sw.js` (`financas-v1` → `financas-v2`), para os telemóveis receberem a versão nova.
 
