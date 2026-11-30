@@ -540,10 +540,12 @@ function showAuth(mode, msg = ''){
     if (f.pw && pw.length < (mode === 'login' ? 1 : 8)) { err.textContent = mode === 'login' ? 'Indica a palavra-passe.' : 'A palavra-passe precisa de pelo menos 8 caracteres.'; return; }
     btn.disabled = true;
     let res;
+    try {
     if (mode === 'login') res = await sb.auth.signInWithPassword({email, password:pw});
     else if (mode === 'signup') res = await sb.auth.signUp({email, password:pw, options:{emailRedirectTo:appUrl}});
     else if (mode === 'forgot') res = await sb.auth.resetPasswordForEmail(email, {redirectTo:appUrl});
     else res = await sb.auth.updateUser({password:pw});
+    } catch (ex) { res = {error: ex}; }
     btn.disabled = false;
     if (res.error) { err.textContent = authErr(res.error); return; }
     if (mode === 'signup' && !res.data.session) showAuth('login', 'Conta criada. Abre o email que te enviámos para a confirmar e depois entra aqui.');
@@ -553,12 +555,17 @@ function showAuth(mode, msg = ''){
 }
 function authErr(e){
   const m = (e.message || '').toLowerCase();
+  const detail = e.message ? ` (Detalhe técnico: ${e.message}${e.status ? ', ' + e.status : ''})` : '';
+  if (m.includes('failed to fetch') || m.includes('networkerror') || m.includes('load failed')) return 'Não foi possível contactar o Supabase. Confirma o SUPABASE_URL no config.js (deve ser https://xxxx.supabase.co, sem nada depois).' + detail;
+  if (m.includes('invalid api key') || m.includes('no api key') || m.includes('apikey')) return 'A chave do Supabase no config.js não é válida. Copia de novo a chave publishable (sb_publishable_…).' + detail;
+  if (m.includes('sending') && m.includes('email')) return 'O Supabase não conseguiu enviar o email de confirmação. Desliga "Confirm email" no Supabase (Authentication → Sign In / Providers → Email) e tenta de novo.' + detail;
+  if (m.includes('signups not allowed') || m.includes('signup is disabled')) return 'A criação de contas está desligada no Supabase (Authentication → Sign In / Providers → "Allow new users to sign up").' + detail;
   if (m.includes('invalid login')) return 'Email ou palavra-passe errados.';
   if (m.includes('not confirmed')) return 'Ainda não confirmaste o email. Procura a mensagem na caixa de entrada (ou no spam).';
   if (m.includes('already registered')) return 'Já existe uma conta com este email.';
   if (m.includes('rate limit') || e.status === 429) return 'Demasiadas tentativas. Espera uns minutos e tenta de novo.';
   if (m.includes('password')) return 'A palavra-passe não é aceite: usa pelo menos 8 caracteres.';
-  return 'Não foi possível concluir. Verifica a ligação e tenta de novo.';
+  return 'Não foi possível concluir.' + (detail || ' Verifica a ligação e tenta de novo.');
 }
 
 async function startApp(session, force){

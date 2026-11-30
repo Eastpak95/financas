@@ -18,9 +18,12 @@ gráficos mensais, pesquisa e filtros, e exportação para CSV.
    - Escolhe uma palavra-passe forte para a base de dados e guarda-a (não vai ser precisa no dia a dia).
 2. Quando o projeto estiver pronto, abre **SQL Editor** → **New query**, cola o conteúdo todo do ficheiro
    [`supabase/schema.sql`](supabase/schema.sql) e carrega em **Run**. Deve aparecer "Success".
-3. Abre **Project Settings → API Keys** (ou o botão **Connect** no topo) e copia:
-   - o **Project URL** (`https://xxxx.supabase.co`)
-   - a chave **publishable** (`sb_publishable_…`). Em projetos antigos chama-se **anon public**.
+3. Copia dois valores:
+   - **Project URL:** olha para o endereço do painel no browser, que é algo como
+     `supabase.com/dashboard/project/abcdefghijklmnop`. O teu Project URL é
+     `https://abcdefghijklmnop.supabase.co`. Também aparece em **Project Settings → Data API**.
+   - **Chave publishable:** em **Project Settings → API Keys**, a que começa por `sb_publishable_…`.
+     Em projetos antigos chama-se **anon public**.
 4. Abre o ficheiro `config.js` e cola os dois valores nos sítios indicados.
 
 > A chave publishable pode ser pública: são as regras do `schema.sql` que garantem que cada pessoa
@@ -43,9 +46,9 @@ No Supabase, em **Authentication → URL Configuration**:
 
 Assim, os links dos emails de confirmação e de recuperação da palavra-passe levam-te de volta à aplicação.
 
-> **Opcional:** o servidor de email incluído no Supabase envia poucos emails por hora. Se quiseres saltar
-> a confirmação por email (por exemplo, enquanto és só tu a usar), desliga **Confirm email** em
-> **Authentication → Sign In / Providers → Email**.
+> **Importante:** o servidor de email incluído no Supabase envia muito poucos emails por hora e pode
+> recusar endereços que não pertençam à tua equipa no Supabase. Para começar, desliga **Confirm email** em
+> **Authentication → Sign In / Providers → Email**. Mais tarde podemos configurar um serviço de email próprio.
 
 ### 4. Começar a usar
 
