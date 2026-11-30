@@ -11,4 +11,4 @@
 // do ficheiro supabase/schema.sql. NUNCA coloques aqui a chave "secret" / "service_role".
 
 export const SUPABASE_URL = 'https://ueeoxbczhmzhphlracqb.supabase.co';
-export const SUPABASE_KEY = 'sb_publishable_iXIGdKWigSmD6gOdZSKS - g_A - yo3rGg';
+export const SUPABASE_KEY = 'sb_publishable_iXIGdKWigSmD6gOdZSKS-g_A-yo3rGg';
