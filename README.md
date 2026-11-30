@@ -1,0 +1,80 @@
+# Finanças
+
+Aplicação de finanças pessoais que funciona no telemóvel (instalável no ecrã principal) e no computador.
+Os dados ficam numa base de dados **tua**, no Supabase. O site fica alojado de graça no GitHub Pages.
+
+**O que já faz (v1):** contas e carteiras com saldos, receitas, despesas e transferências entre contas, categorias,
+movimentos recorrentes (renda, salário, subscrições) que aparecem para confirmar quando chega a data,
+gráficos mensais, pesquisa e filtros, e exportação para CSV.
+
+---
+
+## Instalação — cerca de 20 minutos, só uma vez
+
+### 1. Criar a base de dados no Supabase
+
+1. Vai a <https://supabase.com>, cria uma conta (podes entrar com o GitHub) e carrega em **New project**.
+   - Nome: `financas`. Região: **West EU (Ireland)** ou **Central EU (Frankfurt)**.
+   - Escolhe uma palavra-passe forte para a base de dados e guarda-a (não vai ser precisa no dia a dia).
+2. Quando o projeto estiver pronto, abre **SQL Editor** → **New query**, cola o conteúdo todo do ficheiro
+   [`supabase/schema.sql`](supabase/schema.sql) e carrega em **Run**. Deve aparecer "Success".
+3. Abre **Project Settings → API Keys** (ou o botão **Connect** no topo) e copia:
+   - o **Project URL** (`https://xxxx.supabase.co`)
+   - a chave **publishable** (`sb_publishable_…`). Em projetos antigos chama-se **anon public**.
+4. Abre o ficheiro `config.js` e cola os dois valores nos sítios indicados.
+
+> A chave publishable pode ser pública: são as regras do `schema.sql` que garantem que cada pessoa
+> só vê os seus dados. **Nunca** coloques a chave `secret` / `service_role` no `config.js`.
+
+### 2. Publicar o site no GitHub Pages
+
+1. No GitHub, cria um repositório novo, por exemplo `financas`. Tem de ser **Public**, porque o GitHub Pages
+   gratuito só funciona com repositórios públicos. O código fica visível, mas os teus dados não, porque estão no Supabase.
+2. Na página do repositório: **Add file → Upload files**, arrasta **todos os ficheiros e pastas** desta pasta
+   (incluindo `icons/`, `supabase/` e o ficheiro `.nojekyll`) e carrega em **Commit changes**.
+3. **Settings → Pages** → em *Source* escolhe **Deploy from a branch**, branch **main**, pasta **/ (root)** → **Save**.
+4. Ao fim de 1–2 minutos o site fica em `https://O-TEU-UTILIZADOR.github.io/financas/`.
+
+### 3. Ligar o site ao Supabase (para os emails de confirmação)
+
+No Supabase, em **Authentication → URL Configuration**:
+- **Site URL:** `https://O-TEU-UTILIZADOR.github.io/financas/`
+- **Redirect URLs:** acrescenta o mesmo endereço.
+
+Assim, os links dos emails de confirmação e de recuperação da palavra-passe levam-te de volta à aplicação.
+
+> **Opcional:** o servidor de email incluído no Supabase envia poucos emails por hora. Se quiseres saltar
+> a confirmação por email (por exemplo, enquanto és só tu a usar), desliga **Confirm email** em
+> **Authentication → Sign In / Providers → Email**.
+
+### 4. Começar a usar
+
+1. Abre o endereço do site, carrega em **Criar conta** e confirma o email.
+2. Cria a primeira conta (por exemplo, a conta à ordem com o saldo de hoje). As categorias base são criadas automaticamente.
+3. **No telemóvel:**
+   - **iPhone:** abre o site no Safari → Partilhar → **Adicionar ao ecrã principal**.
+   - **Android:** abre no Chrome → menu ⋮ → **Instalar aplicação**.
+
+---
+
+## Atualizar a aplicação
+
+Quando mudarmos o código, substitui os ficheiros no GitHub (Upload files outra vez) e sobe a versão
+em `sw.js` (`financas-v1` → `financas-v2`), para os telemóveis receberem a versão nova.
+
+## Estrutura
+
+| Ficheiro | Para que serve |
+| --- | --- |
+| `index.html`, `styles.css`, `app.js` | A aplicação |
+| `config.js` | Endereço e chave do teu Supabase |
+| `supabase/schema.sql` | Tabelas e regras de acesso da base de dados |
+| `manifest.webmanifest`, `sw.js`, `icons/` | O que a torna instalável no telemóvel |
+
+Os valores são guardados em cêntimos (números inteiros), para não haver erros de arredondamento.
+
+## Próximos passos planeados
+
+- Despesas partilhadas com a família, tipo Splitwise: grupos, quem pagou, divisões e acertos de contas
+- Lista de compras partilhada
+- Tarefas da casa
