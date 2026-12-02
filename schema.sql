@@ -1,0 +1,279 @@
+-- =====================================================================
+-- Finanças — esquema da base de dados (Supabase / PostgreSQL)
+-- Cola tudo isto no Supabase: SQL Editor → New query → Run.
+-- Pode ser corrido mais de uma vez sem estragar nada.
+-- =====================================================================
+
+-- Cada linha pertence a um utilizador (user_id). As regras de acesso
+-- (Row Level Security) garantem que cada pessoa só vê e altera o que é seu.
+-- A parte partilhada (tipo Splitwise) vive em tabelas próprias — perfis,
+-- ligações entre pessoas e divisões — mais abaixo, em "PARTILHA".
+
+create table if not exists public.accounts (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name        text not null check (char_length(name) between 1 and 60),
+  kind        text not null default 'bank' check (kind in ('bank','cash','card','savings','meal')),
+  initial     bigint not null default 0,          -- saldo inicial, em cêntimos
+  archived    boolean not null default false,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.categories (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name        text not null check (char_length(name) between 1 and 40),
+  type        text not null check (type in ('expense','income')),
+  color       text not null default '#7f8c8d',
+  icon        text,
+  created_at  timestamptz not null default now()
+);
+-- (v3) ícone por categoria — para bases de dados criadas antes desta versão
+alter table public.categories add column if not exists icon text;
+
+create table if not exists public.recurring (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name        text not null check (char_length(name) between 1 and 60),
+  type        text not null check (type in ('expense','income')),
+  amount      bigint not null check (amount > 0), -- cêntimos
+  category_id uuid references public.categories(id) on delete set null,
+  account_id  uuid not null references public.accounts(id) on delete cascade,
+  freq        text not null default 'monthly' check (freq in ('monthly','weekly','yearly')),
+  day         smallint not null check (day between 1 and 31),
+  next_date   date not null,
+  paused      boolean not null default false,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.transactions (
+  id            uuid primary key default gen_random_uuid(),
+  user_id       uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  type          text not null,
+  amount        bigint not null check (amount > 0), -- cêntimos
+  account_id    uuid not null references public.accounts(id) on delete restrict,
+  to_account_id uuid references public.accounts(id) on delete restrict,
+  category_id   uuid references public.categories(id) on delete set null,
+  date          date not null default current_date,
+  note          text not null default '' check (char_length(note) <= 120),
+  recurring_id  uuid references public.recurring(id) on delete set null,
+  created_at    timestamptz not null default now(),
+  constraint transfer_has_target check (type <> 'transfer' or (to_account_id is not null and to_account_id <> account_id)),
+  constraint one_launch_per_date unique (recurring_id, date)
+);
+
+create index if not exists transactions_user_date on public.transactions (user_id, date desc);
+
+-- ---------------------------------------------------------------------
+-- Regras de acesso: cada pessoa só lê e escreve as suas próprias linhas
+-- ---------------------------------------------------------------------
+do $$
+declare t text;
+begin
+  foreach t in array array['accounts','categories','recurring','transactions'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists "own rows" on public.%I', t);
+    execute format(
+      'create policy "own rows" on public.%I for all to authenticated
+         using (user_id = (select auth.uid()))
+         with check (user_id = (select auth.uid()))', t);
+  end loop;
+end $$;
+
+-- Impede que um movimento aponte para a conta ou categoria de outra pessoa
+create or replace function public.check_tx_refs() returns trigger
+language plpgsql security invoker as $$
+begin
+  if not exists (select 1 from public.accounts where id = new.account_id and user_id = new.user_id)
+     or (new.to_account_id is not null and not exists (select 1 from public.accounts where id = new.to_account_id and user_id = new.user_id))
+     or (new.category_id is not null and not exists (select 1 from public.categories where id = new.category_id and user_id = new.user_id))
+  then raise exception 'Referência inválida';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists check_tx_refs on public.transactions;
+create trigger check_tx_refs before insert or update on public.transactions
+  for each row execute function public.check_tx_refs();
+
+
+-- =====================================================================
+-- PARTILHA (v8): pessoas ligadas, despesas divididas e acertos de contas
+-- =====================================================================
+
+-- Tipos de movimento: os acertos (dinheiro recebido ou pago a outra pessoa)
+-- mexem no saldo das contas mas não contam como receita nem despesa.
+alter table public.transactions drop constraint if exists transactions_type_check;
+alter table public.transactions add constraint transactions_type_check
+  check (type in ('expense','income','transfer','settle_in','settle_out'));
+
+-- Perfil público mínimo (nome e email), visível só para quem está ligado a ti
+create table if not exists public.profiles (
+  id         uuid primary key references auth.users(id) on delete cascade,
+  email      text not null,
+  name       text not null default '' check (char_length(name) <= 40),
+  updated_at timestamptz not null default now()
+);
+
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, email, name)
+  values (new.id, lower(new.email), coalesce(left(new.raw_user_meta_data->>'name', 40), ''))
+  on conflict (id) do update set email = excluded.email;
+  return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- perfis para quem já tinha conta
+insert into public.profiles (id, email, name)
+select id, lower(email), coalesce(left(raw_user_meta_data->>'name', 40), '') from auth.users
+on conflict (id) do nothing;
+
+-- Ligações entre duas pessoas: um pedido que a outra pessoa aceita
+create table if not exists public.connections (
+  id         uuid primary key default gen_random_uuid(),
+  requester  uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  addressee  uuid not null references auth.users(id) on delete cascade,
+  status     text not null default 'pending' check (status in ('pending','accepted')),
+  created_at timestamptz not null default now(),
+  constraint not_self check (requester <> addressee)
+);
+create unique index if not exists connections_pair
+  on public.connections (least(requester, addressee), greatest(requester, addressee));
+
+create or replace function public.is_connected(a uuid, b uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.connections
+                 where status = 'accepted'
+                   and ((requester = a and addressee = b) or (requester = b and addressee = a)));
+$$;
+
+create or replace function public.knows(a uuid, b uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.connections
+                 where (requester = a and addressee = b) or (requester = b and addressee = a));
+$$;
+
+-- Pedir ligação pelo email. Se a outra pessoa já te tinha pedido, fica logo aceite.
+create or replace function public.request_connection(target_email text) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  me uuid := auth.uid();
+  other uuid;
+  existing public.connections;
+begin
+  if me is null then raise exception 'NOT_SIGNED_IN'; end if;
+  select id into other from auth.users where lower(email) = lower(trim(target_email));
+  if other is null then raise exception 'NO_USER'; end if;
+  if other = me then raise exception 'SELF'; end if;
+  select * into existing from public.connections
+   where (requester = me and addressee = other) or (requester = other and addressee = me);
+  if found then
+    if existing.status = 'pending' and existing.addressee = me then
+      update public.connections set status = 'accepted' where id = existing.id;
+      return 'accepted';
+    end if;
+    return 'exists_' || existing.status;
+  end if;
+  insert into public.connections (requester, addressee) values (me, other);
+  return 'pending';
+end $$;
+
+revoke all on function public.request_connection(text) from public;
+grant execute on function public.request_connection(text) to authenticated;
+
+-- Divisões: cada linha diz "o devedor deve X ao credor".
+--   kind = 'expense'    : o credor pagou uma despesa; amount é a parte do devedor
+--   kind = 'settlement' : acerto; o credor é quem pagou o dinheiro ao devedor
+-- Saldo entre A e B = soma(A credor de B) - soma(B credor de A).
+create table if not exists public.splits (
+  id             uuid primary key default gen_random_uuid(),
+  created_by     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  kind           text not null check (kind in ('expense','settlement')),
+  creditor       uuid not null references auth.users(id) on delete cascade,
+  debtor         uuid not null references auth.users(id) on delete cascade,
+  amount         bigint not null check (amount > 0),        -- cêntimos
+  total          bigint check (total is null or total >= amount),
+  description    text not null default '' check (char_length(description) <= 120),
+  category_name  text not null default '' check (char_length(category_name) <= 40),
+  category_color text not null default '' check (char_length(category_color) <= 9),
+  date           date not null default current_date,
+  created_at     timestamptz not null default now(),
+  constraint split_not_self check (creditor <> debtor)
+);
+create index if not exists splits_creditor on public.splits (creditor);
+create index if not exists splits_debtor on public.splits (debtor);
+
+-- Ligação de um movimento pessoal à divisão (despesa dividida ou acerto registado na conta)
+alter table public.transactions add column if not exists split_id uuid references public.splits(id) on delete set null;
+
+-- Regras de acesso da partilha
+alter table public.profiles enable row level security;
+drop policy if exists "read own or connected" on public.profiles;
+create policy "read own or connected" on public.profiles for select to authenticated
+  using (id = (select auth.uid()) or public.knows((select auth.uid()), id));
+drop policy if exists "update own" on public.profiles;
+create policy "update own" on public.profiles for update to authenticated
+  using (id = (select auth.uid())) with check (id = (select auth.uid()));
+
+alter table public.connections enable row level security;
+drop policy if exists "parties read" on public.connections;
+create policy "parties read" on public.connections for select to authenticated
+  using ((select auth.uid()) in (requester, addressee));
+drop policy if exists "addressee accepts" on public.connections;
+create policy "addressee accepts" on public.connections for update to authenticated
+  using (addressee = (select auth.uid())) with check (addressee = (select auth.uid()) and status = 'accepted');
+drop policy if exists "parties remove" on public.connections;
+create policy "parties remove" on public.connections for delete to authenticated
+  using ((select auth.uid()) in (requester, addressee));
+-- só se pode mudar o estado (aceitar); os pedidos novos passam pela função request_connection
+revoke insert, update on public.connections from authenticated;
+grant update (status) on public.connections to authenticated;
+
+alter table public.splits enable row level security;
+drop policy if exists "parties read" on public.splits;
+create policy "parties read" on public.splits for select to authenticated
+  using ((select auth.uid()) in (creditor, debtor));
+drop policy if exists "party creates" on public.splits;
+create policy "party creates" on public.splits for insert to authenticated
+  with check (created_by = (select auth.uid()) and (select auth.uid()) in (creditor, debtor)
+              and public.is_connected(creditor, debtor));
+drop policy if exists "creator edits" on public.splits;
+create policy "creator edits" on public.splits for update to authenticated
+  using (created_by = (select auth.uid()))
+  with check (created_by = (select auth.uid()) and (select auth.uid()) in (creditor, debtor)
+              and public.is_connected(creditor, debtor));
+drop policy if exists "creator removes" on public.splits;
+create policy "creator removes" on public.splits for delete to authenticated
+  using (created_by = (select auth.uid()));
+
+-- Um movimento só pode ligar-se a uma divisão em que a pessoa participa
+create or replace function public.check_tx_refs() returns trigger
+language plpgsql security invoker as $$
+begin
+  if not exists (select 1 from public.accounts where id = new.account_id and user_id = new.user_id)
+     or (new.to_account_id is not null and not exists (select 1 from public.accounts where id = new.to_account_id and user_id = new.user_id))
+     or (new.category_id is not null and not exists (select 1 from public.categories where id = new.category_id and user_id = new.user_id))
+     or (new.split_id is not null and not exists (select 1 from public.splits where id = new.split_id and new.user_id in (creditor, debtor)))
+  then raise exception 'Referência inválida';
+  end if;
+  return new;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Sincronização em tempo real entre telemóvel e computador
+-- ---------------------------------------------------------------------
+do $$
+declare t text;
+begin
+  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits'] loop
+    if not exists (select 1 from pg_publication_tables
+                   where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;
