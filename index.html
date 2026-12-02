@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanças</title>
-<meta name="theme-color" content="#FFF8F3">
+<meta name="theme-color" content="#F8F8F9">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -12,24 +12,21 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div id="authView" class="auth" hidden></div>
 <div id="appView" class="app" hidden>
  <nav class="side" aria-label="Principal">
-  <div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="12" width="4" height="8" rx="1.5" fill="#4B2E6F" opacity=".45"/><rect x="10" y="8" width="4" height="12" rx="1.5" fill="#4B2E6F" opacity=".7"/><rect x="16" y="4" width="4" height="16" rx="1.5" fill="#4B2E6F"/></svg></span>Finanças</div>
+  <div class="brand"><b>Finanças</b><span id="whoName"></span></div>
   <div id="navS"></div>
-  <button class="btn pri add" data-act="newtx"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Novo movimento</button>
-  <div class="who"><button class="avatar" id="whoAv" data-act="profile" aria-label="O meu perfil"></button><span class="t"><strong id="whoName"></strong><span id="whoEmail"></span></span></div>
+  <button class="btn pri newtx" data-act="newtx"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Novo movimento</button>
+  <div class="foot"><span>Sessão iniciada</span><b id="whoEmail"></b><button class="btn sm" data-act="profile">Mudar o nome</button><button class="btn sm" data-act="logout">Terminar sessão</button></div>
  </nav>
  <main id="main"><div class="status">A carregar…</div></main>
 </div>
 <nav class="bot" id="navB" aria-label="Principal" hidden></nav>
-<button class="fab" id="fab" data-act="newtx" aria-label="Novo movimento" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+<button class="fab" id="fab" data-act="newtx" aria-label="Novo movimento" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
 <div class="ov" id="ov"><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
 <div class="toast" id="toast" role="status"><span id="toastT"></span><button id="toastU">Anular</button></div>
 <div class="offline" id="offline" hidden>Sem ligação à internet. As alterações não estão a ser guardadas.</div>
