@@ -3,21 +3,9 @@
 Aplicação de finanças pessoais que funciona no telemóvel (instalável no ecrã principal) e no computador.
 Os dados ficam numa base de dados **tua**, no Supabase. O site fica alojado de graça no GitHub Pages.
 
-**O que já faz:** contas e carteiras com saldos, receitas, despesas e transferências entre contas, categorias,
-movimentos fixos (renda, salário, subscrições) que aparecem para confirmar quando chega a data,
-gráficos mensais, pesquisa e filtros, exportação para CSV e **despesas partilhadas** (tipo Splitwise).
-
-## Despesas partilhadas
-
-1. Em **Partilhado → Adicionar pessoa**, escreve o email com que a outra pessoa criou conta nesta aplicação.
-   Ela vê o pedido na página Partilhado dela e carrega em **Aceitar**.
-2. Ao registar uma despesa, escolhe **Dividir com** e a percentagem que é tua (por defeito, metade).
-3. A conta de onde pagaste desce pelo valor total, mas nos teus gráficos só conta a tua parte.
-   A parte da outra pessoa aparece-lhe automaticamente como despesa dela ("Despesas partilhadas").
-4. A página **Partilhado** mostra quem deve quanto a quem. Quando alguém paga, usa **Acertar contas**:
-   o acerto muda o saldo da conta escolhida mas não conta como receita nem despesa.
-
-Só quem registou uma despesa dividida a pode alterar ou apagar. A outra pessoa vê-a, mas não a muda.
+**O que já faz (v1):** contas e carteiras com saldos, receitas, despesas e transferências entre contas, categorias,
+movimentos recorrentes (renda, salário, subscrições) que aparecem para confirmar quando chega a data,
+gráficos mensais, pesquisa e filtros, e exportação para CSV.
 
 ---
 
@@ -74,11 +62,6 @@ Assim, os links dos emails de confirmação e de recuperação da palavra-passe 
 
 ## Atualizar a aplicação
 
-**Para a versão 8 (despesas partilhadas):** volta a correr o ficheiro `supabase/schema.sql` no SQL Editor do
-Supabase. Acrescenta as tabelas da partilha e não apaga nada. Depois carrega no GitHub todos os ficheiros
-**exceto o `config.js`**. Sem este passo, a aplicação funciona na mesma, mas a página Partilhado pede-te para
-atualizar a base de dados.
-
 **Para a versão 3 (novo design):** volta a correr o ficheiro `supabase/schema.sql` no SQL Editor do Supabase.
 Isto acrescenta a coluna dos ícones das categorias e não apaga nada. Depois, carrega no GitHub todos os
 ficheiros **exceto o `config.js`**, para manteres o teu.
@@ -93,13 +76,13 @@ em `sw.js` (`financas-v1` → `financas-v2`), para os telemóveis receberem a ve
 | --- | --- |
 | `index.html`, `styles.css`, `app.js` | A aplicação |
 | `config.js` | Endereço e chave do teu Supabase |
-| `supabase/schema.sql` | Tabelas, regras de acesso e funções da base de dados (incluindo a partilha) |
+| `supabase/schema.sql` | Tabelas e regras de acesso da base de dados |
 | `manifest.webmanifest`, `sw.js`, `icons/` | O que a torna instalável no telemóvel |
 
 Os valores são guardados em cêntimos (números inteiros), para não haver erros de arredondamento.
 
 ## Próximos passos planeados
 
-- Despesas partilhadas a mais de duas pessoas (grupos) e divisão de movimentos fixos
+- Despesas partilhadas com a família, tipo Splitwise: grupos, quem pagou, divisões e acertos de contas
 - Lista de compras partilhada
 - Tarefas da casa

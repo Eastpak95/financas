@@ -67,8 +67,7 @@ const P = {
   down:'M12 5v14M6 13l6 6 6-6',
   up:'M12 19V5M6 11l6-6 6 6',
   repeat:'M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5',
-  list:'M4 6h16M4 12h16M4 18h10',
-  users:'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2.5 21a6.5 6.5 0 0 1 13 0M16 3.6a4 4 0 0 1 0 7.3M21.5 21a6.5 6.5 0 0 0-4-6'
+  list:'M4 6h16M4 12h16M4 18h10'
 };
 const svg = (name, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[name] || P.dots}"/></svg>`;
 const CAT_ICONS = ['cart','home','bolt','car','fork','heart','book','smile','shirt','play','gift','plane','paw','baby','dumbbell','phone','piggy','briefcase','spark','undo','coins','dots'];
@@ -86,13 +85,11 @@ const DEFAULT_CATS = [
 ];
 const KINDS = {bank:'Conta bancária', cash:'Dinheiro', card:'Cartão de crédito', savings:'Poupança', meal:'Cartão refeição'};
 const FREQ = {monthly:'Todos os meses', weekly:'Todas as semanas', yearly:'Todos os anos'};
-const ROUTES = [['inicio','Início','home'],['movimentos','Movimentos','list'],['partilhado','Partilhado','users'],['recorrentes','Fixos','repeat'],['contas','Contas','card']];
+const ROUTES = [['inicio','Início','home'],['movimentos','Movimentos','list'],['contas','Contas','card'],['recorrentes','Fixos','repeat']];
 const T = {accounts:'accounts', categories:'categories', recurring:'recurring', txs:'transactions'};
-const TS = {splits:'splits', conns:'connections'};
-const TT = {...T, ...TS};
 
 /* =================== estado =================== */
-const S = {accounts:{}, categories:{}, recurring:{}, txs:{}, splits:{}, conns:{}, people:{}, shareOk:true, month: monthKey(today()), f:{q:'', acc:'', cat:'', type:''}, state:'loading', name:'', email:''};
+const S = {accounts:{}, categories:{}, recurring:{}, txs:{}, month: monthKey(today()), f:{q:'', acc:'', cat:'', type:''}, state:'loading', name:'', email:''};
 let sb = null, uid = null, channel = null, chartRO = null, lastLoad = 0, installEvt = null, noIconCol = false;
 const recovering = location.hash.includes('type=recovery');
 const appUrl = location.origin + location.pathname;
@@ -102,51 +99,23 @@ const byCreated = (a, b) => String(a.created_at || '').localeCompare(String(b.cr
 const accList = all => Object.values(S.accounts).filter(a => all || !a.archived).sort(byCreated);
 const catList = type => Object.values(S.categories).filter(c => !type || c.type === type).sort((a, b) => a.name.localeCompare(b.name, 'pt'));
 const txList = () => Object.values(S.txs).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : -byCreated(a, b));
-const SHARED_CAT = {id:'__shared', name:'Despesas partilhadas', color:'#8E9AAF'};
-const catOf = id => id === '__shared' ? SHARED_CAT : S.categories[id] || {name:'Sem categoria', color:'#8E9AAF'};
+const catOf = id => S.categories[id] || {name:'Sem categoria', color:'#8E9AAF'};
 const accName = id => S.accounts[id]?.name || 'Conta removida';
 const firstName = () => (S.name || '').trim().split(/\s+/)[0];
 const initial = () => (firstName() || S.email || '?').charAt(0).toUpperCase();
 function balances(){
   const b = {};
   for (const a of Object.values(S.accounts)) b[a.id] = a.initial || 0;
-  const add = (id, v) => { b[id] = (b[id] || 0) + v; };
   for (const t of Object.values(S.txs)) {
-    if (t.type === 'income' || t.type === 'settle_in') add(t.account_id, t.amount);
-    else if (t.type === 'expense' || t.type === 'settle_out') add(t.account_id, -t.amount);
-    else if (t.type === 'transfer') { add(t.account_id, -t.amount); add(t.to_account_id, t.amount); }
+    if (t.type === 'income') b[t.account_id] = (b[t.account_id] || 0) + t.amount;
+    else if (t.type === 'expense') b[t.account_id] = (b[t.account_id] || 0) - t.amount;
+    else { b[t.account_id] = (b[t.account_id] || 0) - t.amount; b[t.to_account_id] = (b[t.to_account_id] || 0) + t.amount; }
   }
   return b;
 }
-
-/* ---- partilha ---- */
-const splitOfTx = t => t?.split_id ? S.splits[t.split_id] || null : null;
-// Numa despesa que dividi, só a minha parte conta como despesa minha.
-const myShare = t => { if (t.type !== 'expense') return t.amount; const s = splitOfTx(t); return s && s.kind === 'expense' && s.creditor === uid ? Math.max(0, t.amount - s.amount) : t.amount; };
-// A minha parte de despesas que outras pessoas pagaram.
-const owedShares = () => Object.values(S.splits).filter(s => s.kind === 'expense' && s.debtor === uid);
-const personName = id => { const p = S.people[id]; return p?.name || (p?.email || '').split('@')[0] || 'Alguém'; };
-const personFirst = id => personName(id).split(/\s+/)[0];
-const otherOf = c => c.requester === uid ? c.addressee : c.requester;
-const friends = () => Object.values(S.conns).filter(c => c.status === 'accepted').map(otherOf).sort((a, b) => personName(a).localeCompare(personName(b), 'pt'));
-const connWith = pid => Object.values(S.conns).find(c => otherOf(c) === pid);
-const incoming = () => Object.values(S.conns).filter(c => c.status === 'pending' && c.addressee === uid);
-const outgoing = () => Object.values(S.conns).filter(c => c.status === 'pending' && c.requester === uid);
-function balanceWith(pid){ // > 0: essa pessoa deve-me; < 0: eu devo-lhe
-  let b = 0;
-  for (const s of Object.values(S.splits)) {
-    if (s.creditor === uid && s.debtor === pid) b += s.amount;
-    else if (s.creditor === pid && s.debtor === uid) b -= s.amount;
-  }
-  return b;
-}
-const splitList = pid => Object.values(S.splits).filter(s => !pid || s.creditor === pid || s.debtor === pid).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : -byCreated(a, b));
-const myTxForSplit = sid => Object.values(S.txs).find(t => t.split_id === sid);
-
 function monthTotals(mk){
   let inc = 0, exp = 0;
-  for (const t of Object.values(S.txs)) if (monthKey(t.date) === mk) { if (t.type === 'income') inc += t.amount; else if (t.type === 'expense') exp += myShare(t); }
-  for (const s of owedShares()) if (monthKey(s.date) === mk) exp += s.amount;
+  for (const t of Object.values(S.txs)) if (monthKey(t.date) === mk) { if (t.type === 'income') inc += t.amount; else if (t.type === 'expense') exp += t.amount; }
   return {inc, exp};
 }
 function nextOcc(r, from){
@@ -180,23 +149,7 @@ async function fetchAll(table){
 async function loadAll(){
   const res = await Promise.all(Object.values(T).map(fetchAll));
   Object.keys(T).forEach((k, i) => { S[k] = Object.fromEntries(res[i].map(r => [r.id, r])); });
-  await loadShared();
   lastLoad = Date.now();
-}
-// A partilha é opcional: se a base de dados ainda não tiver as tabelas, o resto funciona na mesma.
-async function loadShared(){
-  try {
-    const [sp, cn] = await Promise.all([fetchAll('splits'), fetchAll('connections')]);
-    S.splits = Object.fromEntries(sp.map(r => [r.id, r]));
-    S.conns = Object.fromEntries(cn.map(r => [r.id, r]));
-    await loadPeople();
-    S.shareOk = true;
-  } catch (e) { S.splits = {}; S.conns = {}; S.people = {}; S.shareOk = false; }
-}
-async function loadPeople(){
-  const {data, error} = await sb.from('profiles').select('id,email,name');
-  if (error) throw error;
-  S.people = Object.fromEntries(data.map(p => [p.id, p]));
 }
 function subscribe(){
   channel = sb.channel('fin-' + uid);
@@ -207,16 +160,6 @@ function subscribe(){
       scheduleRender();
     });
   }
-  // Partilha: as regras de acesso da base de dados só deixam chegar o que te diz respeito.
-  for (const [k, table] of Object.entries(TS)) {
-    channel.on('postgres_changes', {event:'*', schema:'public', table}, async p => {
-      if (p.eventType === 'DELETE') { if (p.old?.id) delete S[k][p.old.id]; }
-      else if (p.new?.id) S[k][p.new.id] = p.new;
-      if (k === 'conns') try { await loadPeople(); } catch {}
-      scheduleRender();
-    });
-  }
-  channel.on('postgres_changes', {event:'UPDATE', schema:'public', table:'profiles'}, p => { if (p.new?.id && S.people[p.new.id]) { S.people[p.new.id] = p.new; scheduleRender(); } });
   channel.subscribe();
 }
 let rTimer = null;
@@ -237,16 +180,15 @@ async function q(k, build, row){
   if (res.error) throw res.error;
   return res.data;
 }
-async function ins(k, row){ const data = await q(k, r => sb.from(TT[k]).insert(r).select().single(), row); S[k][data.id] = data; render(); return data; }
-async function upd(k, id, row){ const data = await q(k, r => sb.from(TT[k]).update(r).eq('id', id).select().single(), row); S[k][data.id] = data; render(); return data; }
-async function rem(k, id){ const {error} = await sb.from(TT[k]).delete().eq('id', id); if (error) throw error; delete S[k][id]; render(); }
+async function ins(k, row){ const data = await q(k, r => sb.from(T[k]).insert(r).select().single(), row); S[k][data.id] = data; render(); return data; }
+async function upd(k, id, row){ const data = await q(k, r => sb.from(T[k]).update(r).eq('id', id).select().single(), row); S[k][data.id] = data; render(); return data; }
+async function rem(k, id){ const {error} = await sb.from(T[k]).delete().eq('id', id); if (error) throw error; delete S[k][id]; render(); }
 
 /* =================== render =================== */
 const route = () => { const h = location.hash.slice(1); return ROUTES.some(r => r[0] === h) ? h : 'inicio'; };
 function renderNav(){
-  const r = route(), ready = S.state === 'ready';
-  const badges = {recorrentes: ready ? pending().length : 0, partilhado: ready ? incoming().length : 0};
-  const html = ROUTES.map(([k, l, ic]) => `<a class="nl" href="#${k}" ${k === r ? 'aria-current="page"' : ''}>${svg(ic)}<span>${l}</span>${badges[k] ? `<span class="badge" aria-label="${badges[k]} por ver">${badges[k]}</span>` : ''}</a>`).join('');
+  const r = route(), np = S.state === 'ready' ? pending().length : 0;
+  const html = ROUTES.map(([k, l, ic]) => `<a class="nl" href="#${k}" ${k === r ? 'aria-current="page"' : ''}>${svg(ic)}<span>${l}</span>${k === 'recorrentes' && np ? `<span class="badge" aria-label="${np} por confirmar">${np}</span>` : ''}</a>`).join('');
   $('#navS').innerHTML = html; $('#navB').innerHTML = html;
   $('#whoName').textContent = S.name || 'As minhas contas';
   $('#whoEmail').textContent = S.email;
@@ -254,25 +196,12 @@ function renderNav(){
 const monthNav = () => `<div class="mon"><button data-act="mprev" aria-label="Mês anterior"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span>${esc(monthLabel(S.month))}</span><button data-act="mnext" aria-label="Mês seguinte"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>`;
 const dot = color => `<span class="dot" style="background:${esc(color)}"></span>`;
 function txRow(t, showDate){
-  const meta = showDate ? `<span class="meta">${esc(shortDate(t.date))}</span>` : '';
-  if (t.virtual) { // a minha parte de uma despesa paga por outra pessoa
-    const s = t.split;
-    return `<button class="r" data-act="splitrow" data-id="${esc(s.id)}">${dot(s.category_color || SHARED_CAT.color)}<span class="t"><strong>${esc(s.description || s.category_name || 'Despesa partilhada')}</strong><span>${esc(`A tua parte, pago por ${personFirst(s.creditor)}`)}</span></span>${meta}<span class="amt">−${esc(fmt(s.amount))}</span></button>`;
-  }
-  const c = catOf(t.category_id), tf = t.type === 'transfer', st = t.type === 'settle_in' || t.type === 'settle_out';
-  const sp = splitOfTx(t), split = sp && sp.kind === 'expense' && sp.creditor === uid;
-  const title = t.note || (tf ? 'Transferência' : st ? 'Acerto de contas' : c.name);
-  const sub = tf ? `${accName(t.account_id)} → ${accName(t.to_account_id)}`
-    : st ? `${t.type === 'settle_in' ? 'Recebido em' : 'Pago de'} ${accName(t.account_id)}`
-    : split ? `Dividido com ${personFirst(sp.debtor)}, a tua parte é ${fmt(myShare(t))}`
-    : (t.note ? c.name : accName(t.account_id));
-  const sign = t.type === 'income' || t.type === 'settle_in' ? '+' : tf ? '' : '−';
-  const cls = t.type === 'income' ? 'in' : (tf || st) ? 'tf' : '';
-  return `<button class="r" data-act="edittx" data-id="${esc(t.id)}">${dot(tf || st ? '#B8BDC4' : c.color)}<span class="t"><strong>${esc(title)}</strong><span>${esc(sub)}</span></span>${meta}<span class="amt ${cls}">${sign}${esc(fmt(t.amount))}</span></button>`;
+  const c = catOf(t.category_id), tf = t.type === 'transfer';
+  const title = t.note || (tf ? 'Transferência' : c.name);
+  const sub = tf ? `${accName(t.account_id)} → ${accName(t.to_account_id)}` : (t.note ? c.name : accName(t.account_id));
+  const sign = t.type === 'income' ? '+' : tf ? '' : '−';
+  return `<button class="r" data-act="edittx" data-id="${esc(t.id)}">${dot(tf ? '#B8BDC4' : c.color)}<span class="t"><strong>${esc(title)}</strong><span>${esc(sub)}</span></span>${showDate ? `<span class="meta">${esc(shortDate(t.date))}</span>` : ''}<span class="amt ${t.type === 'income' ? 'in' : tf ? 'tf' : ''}">${sign}${esc(fmt(t.amount))}</span></button>`;
 }
-// lista de movimentos com as minhas partes de despesas pagas por outros
-const virtualShares = () => owedShares().map(s => ({virtual:true, id:'s-' + s.id, date:s.date, type:'expense', amount:s.amount, note:s.description, category_id:'__shared', created_at:s.created_at, split:s}));
-const allRows = () => txList().concat(virtualShares()).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : -byCreated(a, b));
 const accTable = (accs, bal) => `<table><thead><tr><th>Conta</th><th class="hide-m">Tipo</th><th class="n">Saldo</th></tr></thead><tbody>${accs.map(a => `<tr data-act="editacc" data-id="${esc(a.id)}" tabindex="0"><td class="${a.archived ? 'arch' : ''}">${esc(a.name)}${a.archived ? ' <span class="lbl">(arquivada)</span>' : ''}</td><td class="hide-m lbl">${esc(KINDS[a.kind] || '')}</td><td class="n ${bal[a.id] < 0 ? 'neg' : ''}">${esc(fmt(bal[a.id] || 0))}</td></tr>`).join('')}</tbody></table>`;
 
 function render(){
@@ -283,7 +212,7 @@ function render(){
   if (S.state === 'loading') { m.innerHTML = `<div class="status">A carregar os teus dados…</div>`; return; }
   if (S.state === 'error') { m.innerHTML = `<div class="status"><p>Não foi possível carregar os dados.</p><button class="btn pri" data-act="reload">Tentar de novo</button></div>`; return; }
   if (!accList(true).length) return renderWelcome(m);
-  ({inicio:vInicio, movimentos:vMov, partilhado:vPart, contas:vContas, recorrentes:vRec})[route()](m);
+  ({inicio:vInicio, movimentos:vMov, contas:vContas, recorrentes:vRec})[route()](m);
 }
 
 function renderWelcome(m){
@@ -322,12 +251,10 @@ function vInicio(m){
   const diff = (now, before, noun) => { if (!before) return `sem ${noun} no mês anterior`; const p = Math.round((now - before) / before * 100); return p === 0 ? 'igual ao mês anterior' : `${p > 0 ? '+' : '−'}${Math.abs(p)}% face ao mês anterior`; };
   const pend = pending();
   const byCat = {};
-  for (const t of Object.values(S.txs)) if (t.type === 'expense' && monthKey(t.date) === S.month) { const v = myShare(t); if (v) byCat[t.category_id] = (byCat[t.category_id] || 0) + v; }
-  for (const s of owedShares()) if (monthKey(s.date) === S.month) byCat.__shared = (byCat.__shared || 0) + s.amount;
+  for (const t of Object.values(S.txs)) if (t.type === 'expense' && monthKey(t.date) === S.month) byCat[t.category_id] = (byCat[t.category_id] || 0) + t.amount;
   const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
   const max = cats[0]?.[1] || 1;
-  const recent = allRows().slice(0, 8);
-  const fr = friends();
+  const recent = txList().slice(0, 8);
   m.innerHTML = `
   <div class="top"><div><h1>Resumo</h1><p class="sub">${S.name ? `Olá, ${esc(firstName())}. ` : ''}Como está o dinheiro em ${esc(monthName(S.month))}.</p></div>${monthNav()}</div>
   <div class="stats">
@@ -349,11 +276,7 @@ function vInicio(m){
   <div class="grid g21">
    <section class="card"><div class="hd"><div><h2>Movimentos recentes</h2><p class="csub">Os últimos registos, de todas as contas</p></div><a class="link" href="#movimentos">Ver todos</a></div>
     ${recent.length ? `<div class="rows">${recent.map(t => txRow(t, true)).join('')}</div>` : `<div class="empty">Ainda não há movimentos. Usa “Novo movimento” para registar o primeiro.</div>`}</section>
-   <div style="display:grid;gap:12px;align-content:start">
-    <section class="card"><div class="hd"><div><h2>Contas</h2><p class="csub">Saldo atual de cada conta</p></div><a class="link" href="#contas">Gerir</a></div>${accTable(accs, bal)}</section>
-    ${fr.length ? `<section class="card"><div class="hd"><div><h2>Partilhado</h2><p class="csub">Quem deve a quem</p></div><a class="link" href="#partilhado">Ver</a></div>
-     <div class="rows">${fr.map(p => { const b = balanceWith(p); return `<a class="r" href="#partilhado" style="text-decoration:none;color:inherit"><span class="t"><strong>${esc(personName(p))}</strong></span><span class="amt ${b > 0 ? 'in' : b < 0 ? 'neg' : 'tf'}">${b > 0 ? 'deve-te ' + esc(fmt(b)) : b < 0 ? 'deves ' + esc(fmt(-b)) : 'contas certas'}</span></a>`; }).join('')}</div></section>` : ''}
-   </div>
+   <section class="card"><div class="hd"><div><h2>Contas</h2><p class="csub">Saldo atual de cada conta</p></div><a class="link" href="#contas">Gerir</a></div>${accTable(accs, bal)}</section>
   </div>`;
   const s = $('#ch6');
   const data = Array.from({length:6}, (_, i) => shiftMonth(S.month, i - 5)).map(mk => ({mk, ...monthTotals(mk)}));
@@ -380,7 +303,7 @@ function vMov(m){
   if (!$('#movShell')) {
     m.innerHTML = `<div id="movShell"><div class="top"><div><h1>Movimentos</h1><p class="sub">Tudo o que entrou e saiu, dia a dia.</p></div><div id="movMon"></div></div>
     <div class="filters"><input id="fq" type="search" placeholder="Procurar nas notas ou categorias" aria-label="Procurar">
-    <select id="ftype" aria-label="Tipo"><option value="">Todos os tipos</option><option value="expense">Despesas</option><option value="income">Receitas</option><option value="transfer">Transferências e acertos</option></select>
+    <select id="ftype" aria-label="Tipo"><option value="">Todos os tipos</option><option value="expense">Despesas</option><option value="income">Receitas</option><option value="transfer">Transferências</option></select>
     <select id="facc" aria-label="Conta"></select><select id="fcat" aria-label="Categoria"></select></div>
     <div class="sum" id="msum"></div><div id="mlist"></div></div>`;
     $('#fq').value = S.f.q; $('#ftype').value = S.f.type;
@@ -393,21 +316,21 @@ function fillMov(){
   $('#movMon').innerHTML = monthNav();
   $('#facc').innerHTML = `<option value="">Todas as contas</option>` + accList(true).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
   $('#facc').value = S.f.acc;
-  $('#fcat').innerHTML = `<option value="">Todas as categorias</option>` + catList().map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('') + (owedShares().length ? `<option value="__shared">${SHARED_CAT.name}</option>` : '');
+  $('#fcat').innerHTML = `<option value="">Todas as categorias</option>` + catList().map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   $('#fcat').value = S.f.cat;
   const qs = S.f.q.trim().toLowerCase();
-  const list = allRows().filter(t => monthKey(t.date) === S.month
-    && (!S.f.type || t.type === S.f.type || (S.f.type === 'transfer' && /^settle/.test(t.type)))
-    && (!S.f.acc || (!t.virtual && (t.account_id === S.f.acc || t.to_account_id === S.f.acc)))
+  const list = txList().filter(t => monthKey(t.date) === S.month
+    && (!S.f.type || t.type === S.f.type)
+    && (!S.f.acc || t.account_id === S.f.acc || t.to_account_id === S.f.acc)
     && (!S.f.cat || t.category_id === S.f.cat)
     && (!qs || (t.note || '').toLowerCase().includes(qs) || catOf(t.category_id).name.toLowerCase().includes(qs)));
-  let inc = 0, exp = 0; for (const t of list) { if (t.type === 'income') inc += t.amount; else if (t.type === 'expense') exp += t.virtual ? t.amount : myShare(t); }
+  let inc = 0, exp = 0; for (const t of list) { if (t.type === 'income') inc += t.amount; else if (t.type === 'expense') exp += t.amount; }
   $('#msum').innerHTML = `<span>${list.length} ${list.length === 1 ? 'movimento' : 'movimentos'}</span><span>Entrou <b class="num">${esc(fmt(inc))}</b></span><span>Saiu <b class="num">${esc(fmt(exp))}</b></span>`;
   if (!list.length) { $('#mlist').innerHTML = `<div class="card empty" style="margin-top:12px;padding:14px 16px">Nada encontrado em ${esc(monthName(S.month))}.</div>`; return; }
   const groups = [];
   for (const t of list) { const g = groups[groups.length - 1]; if (g && g.d === t.date) g.items.push(t); else groups.push({d:t.date, items:[t]}); }
   $('#mlist').innerHTML = groups.map(g => {
-    const net = g.items.reduce((s, t) => s + (t.type === 'income' ? t.amount : t.type === 'expense' ? -(t.virtual ? t.amount : myShare(t)) : 0), 0);
+    const net = g.items.reduce((s, t) => s + (t.type === 'income' ? t.amount : t.type === 'expense' ? -t.amount : 0), 0);
     return `<div class="day"><span>${esc(dayLabel(g.d))}</span><span class="num">${net ? (net > 0 ? '+' : '') + esc(fmt(net)) : ''}</span></div><div class="card rows" style="padding:2px 16px">${g.items.map(t => txRow(t)).join('')}</div>`;
   }).join('');
 }
@@ -438,40 +361,6 @@ function vRec(m){
   : `<div class="card empty" style="padding:14px 16px">Ainda não tens movimentos fixos. Começa pela renda ou pelo salário.</div>`}`;
 }
 
-function vPart(m){
-  const fr = friends(), inc = incoming(), out = outgoing();
-  const pf = S.f.person && fr.includes(S.f.person) ? S.f.person : '';
-  const hist = splitList(pf);
-  m.innerHTML = `<div class="top"><div><h1>Partilhado</h1><p class="sub">Despesas divididas com outras pessoas e quem deve a quem.</p></div>${S.shareOk ? `<button class="btn pri" data-act="addperson">${svg('plus')}Adicionar pessoa</button>` : ''}</div>
-  ${!S.shareOk ? `<section class="card"><h2>Falta atualizar a base de dados</h2><p class="csub">Para usar a partilha, corre outra vez o ficheiro supabase/schema.sql no SQL Editor do Supabase. Não apaga nada do que já tens.</p></section>` : `
-  ${inc.length ? `<section class="card" style="margin-bottom:12px"><h2>Pedidos para partilhar <span class="badge">${inc.length}</span></h2><p class="csub">Estas pessoas querem dividir despesas contigo.</p>
-   <div class="rows">${inc.map(c => `<div class="r"><span class="t"><strong>${esc(personName(c.requester))}</strong><span>${esc(S.people[c.requester]?.email || '')}</span></span><button class="btn sm" data-act="decline" data-id="${esc(c.id)}">Recusar</button><button class="btn sm pri" data-act="accept" data-id="${esc(c.id)}">Aceitar</button></div>`).join('')}</div></section>` : ''}
-  ${!fr.length && !inc.length ? `<section class="card"><h2>Ainda não partilhas despesas com ninguém</h2><p class="csub">Adiciona uma pessoa pelo email com que ela criou conta nesta aplicação. Quando ela aceitar, já podes dividir despesas, por exemplo as compras do supermercado, ao registá-las.</p><button class="btn pri" data-act="addperson">${svg('plus')}Adicionar pessoa</button></section>` : ''}
-  ${fr.length ? `<div class="stats people">${fr.map(p => { const b = balanceWith(p), n = splitList(p).filter(s => s.kind === 'expense').length; return `<div class="card stat"><div class="k">${esc(personName(p))}</div>
-    <div class="v ${b > 0 ? 'pos' : b < 0 ? 'neg' : ''}">${b ? esc(fmt(Math.abs(b))) : 'Contas certas'}</div>
-    <div class="h">${b > 0 ? `${esc(personFirst(p))} deve-te este valor` : b < 0 ? `Deves este valor a ${esc(personFirst(p))}` : 'Ninguém deve nada'}${n ? `, ${n} ${n === 1 ? 'despesa dividida' : 'despesas divididas'}` : ''}</div>
-    <div class="fbtn" style="justify-content:flex-start;margin-top:10px">${b ? `<button class="btn sm pri" data-act="settle" data-id="${esc(p)}">Acertar contas</button>` : `<button class="btn sm dng" data-act="unlink" data-id="${esc(p)}">Deixar de partilhar</button>`}</div></div>`; }).join('')}</div>` : ''}
-  ${out.length ? `<section class="card" style="margin-top:12px"><h2>À espera de resposta</h2><div class="rows">${out.map(c => `<div class="r"><span class="t"><strong>${esc(personName(c.addressee))}</strong><span>${esc(S.people[c.addressee]?.email || '')}</span></span><button class="btn sm" data-act="decline" data-id="${esc(c.id)}">Cancelar pedido</button></div>`).join('')}</div></section>` : ''}
-  ${fr.length ? `<section class="card" style="margin-top:12px"><div class="hd"><div><h2>Histórico</h2><p class="csub">A verde, o que ficam a dever-te. A vermelho, o que ficas a dever.</p></div>
-    ${fr.length > 1 ? `<select class="pick" data-act-change="person" aria-label="Pessoa"><option value="">Todas as pessoas</option>${fr.map(p => `<option value="${esc(p)}" ${p === pf ? 'selected' : ''}>${esc(personName(p))}</option>`).join('')}</select>` : ''}</div>
-    ${hist.length ? `<div class="rows">${hist.map(sharedRow).join('')}</div>` : `<div class="empty">Ainda não há despesas divididas. Ao registar uma despesa, escolhe “Dividir com”.</div>`}</section>` : ''}`}`;
-  m.querySelector('[data-act-change=person]')?.addEventListener('change', e => { S.f.person = e.target.value; render(); });
-}
-function sharedRow(s){
-  const other = s.creditor === uid ? s.debtor : s.creditor, nm = personFirst(other), mine = s.creditor === uid;
-  let title, sub, amt, cls;
-  if (s.kind === 'expense') {
-    title = s.description || s.category_name || 'Despesa';
-    sub = mine ? `Pagaste ${fmt(s.total || s.amount)}, a parte de ${nm} é ${fmt(s.amount)}` : `${nm} pagou ${fmt(s.total || s.amount)}, a tua parte é ${fmt(s.amount)}`;
-    amt = (mine ? '+' : '−') + fmt(s.amount); cls = mine ? 'in' : 'neg';
-  } else {
-    title = 'Acerto de contas';
-    sub = mine ? `Pagaste ${fmt(s.amount)} a ${nm}` : `${nm} pagou-te ${fmt(s.amount)}`;
-    amt = fmt(s.amount); cls = 'tf';
-  }
-  return `<button class="r" data-act="splitrow" data-id="${esc(s.id)}">${dot(s.kind === 'expense' ? (s.category_color || SHARED_CAT.color) : '#B8BDC4')}<span class="t"><strong>${esc(title)}</strong><span>${esc(sub)}</span></span><span class="meta">${esc(shortDate(s.date))}</span><span class="amt ${cls}">${esc(amt)}</span></button>`;
-}
-
 /* =================== folhas (formulários) =================== */
 function openSheet(html, onMount){
   $('#sheet').innerHTML = '<div class="grab" aria-hidden="true"></div>' + html; $('#ov').classList.add('on');
@@ -499,13 +388,6 @@ async function save(fn, errEl){
 
 function txSheet(id){
   const t = id ? S.txs[id] : null, type = t?.type || 'expense', accs = accList();
-  const sp = splitOfTx(t), mySplit = sp && sp.kind === 'expense' && sp.creditor === uid ? sp : null, fr = friends();
-  const curWith = mySplit?.debtor || '', curPct = mySplit ? Math.round((1 - mySplit.amount / (mySplit.total || t.amount)) * 1000) / 10 : 50;
-  const splitHtml = fr.length || mySplit ? `<div class="for-expense splitbox">
-   <div class="fl2"><label class="fl">Dividir com<select name="with"><option value="">Não dividir</option>${fr.concat(curWith && !fr.includes(curWith) ? [curWith] : []).map(p => `<option value="${esc(p)}" ${p === curWith ? 'selected' : ''}>${esc(personName(p))}</option>`).join('')}</select></label>
-   <label class="fl sp">A minha parte (%)<input name="pct" inputmode="decimal" autocomplete="off" value="${esc(String(curPct).replace('.', ','))}"></label></div>
-   <div class="chips sp" aria-label="Divisões rápidas">${[[50,'Metade'],[60,'60 / 40'],[40,'40 / 60'],[0,'Tudo da outra pessoa']].map(([v, l]) => `<button type="button" class="btn sm" data-pct="${v}">${l}</button>`).join('')}</div>
-   <p class="note sp" id="spInfo" style="margin:-6px 0 12px"></p></div>` : '';
   const defAcc = t?.account_id || accs[0]?.id;
   const toAcc = t?.to_account_id || accs.find(a => a.id !== defAcc)?.id;
   openSheet(`<h2>${t ? 'Editar movimento' : 'Novo movimento'}</h2>
@@ -514,7 +396,6 @@ function txSheet(id){
    <div class="fl2"><label class="fl">Valor (€)<input class="big" name="amount" inputmode="decimal" placeholder="0,00" autocomplete="off" value="${t ? esc(toInput(t.amount)) : ''}"></label>
    <label class="fl">Data<input class="big" type="date" name="date" value="${esc(t?.date || today())}" required style="font-size:15px"></label></div>
    ${catChips('expense', type === 'expense' ? t?.category_id : null)}${catChips('income', type === 'income' ? t?.category_id : null)}
-   ${splitHtml}
    <div class="fl2"><label class="fl"><span class="not-transfer">Conta</span><span class="for-transfer">Sai de</span><select name="acc">${accOpts(defAcc)}</select></label>
    <label class="fl for-transfer">Entra em<select name="to">${accOpts(toAcc)}</select></label>
    <label class="fl not-transfer">Nota<input name="note" maxlength="120" autocomplete="off" placeholder="Opcional" value="${esc(t?.note || '')}"></label></div>
@@ -522,19 +403,7 @@ function txSheet(id){
    <div class="err" id="ferr"></div>${fbtns(t && 'deltx', id)}
   </form>`, sh => {
     const f = sh.querySelector('#tf');
-    const pctVal = () => { const v = Number(String(f.pct?.value || '').replace(',', '.')); return isFinite(v) ? v : NaN; };
-    const info = () => {
-      if (!f.with) return;
-      f.dataset.split = f.with.value ? '1' : '';
-      const el = sh.querySelector('#spInfo'); if (!el || !f.with.value) return;
-      const amount = parseAmount(f.amount.value), pct = pctVal(), nm = personFirst(f.with.value);
-      if (!(pct >= 0 && pct < 100)) { el.textContent = 'A tua parte tem de ser entre 0% e 99%.'; return; }
-      el.textContent = amount > 0 ? `${nm} fica a dever-te ${fmt(Math.round(amount * (100 - pct) / 100))}. A tua parte é ${fmt(amount - Math.round(amount * (100 - pct) / 100))}.` : `${nm} fica com ${String(Math.round((100 - pct) * 10) / 10).replace('.', ',')}% da despesa.`;
-    };
-    info();
-    f.addEventListener('input', info);
-    f.addEventListener('change', e => { if (e.target.name === 'type') f.dataset.type = e.target.value; info(); });
-    f.addEventListener('click', e => { const b = e.target.closest('[data-pct]'); if (b) { f.pct.value = b.dataset.pct; info(); } });
+    f.addEventListener('change', e => { if (e.target.name === 'type') f.dataset.type = e.target.value; });
     f.addEventListener('submit', e => {
       e.preventDefault();
       const type = f.dataset.type, amount = parseAmount(f.amount.value), err = sh.querySelector('#ferr');
@@ -544,25 +413,7 @@ function txSheet(id){
       const row = {type, amount, account_id:f.acc.value, date:f.date.value || today(), note, to_account_id:null, category_id:null};
       if (type === 'transfer') { if (!f.to.value || f.to.value === f.acc.value) { err.textContent = 'Escolhe duas contas diferentes.'; return; } row.to_account_id = f.to.value; }
       else { const c = f.querySelector(`input[name=cat_${type}]:checked`); if (!c) { err.textContent = 'Escolhe a categoria.'; return; } row.category_id = c.value; }
-      const withP = type === 'expense' && f.with ? f.with.value : '';
-      let otherAmt = 0;
-      if (withP) {
-        const pct = pctVal();
-        if (!(pct >= 0 && pct < 100)) { err.textContent = 'A tua parte tem de ser entre 0% e 99%.'; return; }
-        otherAmt = Math.round(amount * (100 - pct) / 100);
-        if (otherAmt <= 0) { err.textContent = 'O valor é pequeno demais para dividir.'; return; }
-      }
-      save(async () => {
-        let splitId = mySplit?.id || null;
-        if (withP) {
-          const c = catOf(row.category_id);
-          const sRow = {kind:'expense', creditor:uid, debtor:withP, amount:otherAmt, total:amount, description:(row.note || c.name).slice(0, 120), category_name:c.name.slice(0, 40), category_color:c.color, date:row.date};
-          if (mySplit) await upd('splits', mySplit.id, sRow); else splitId = (await ins('splits', sRow)).id;
-          row.split_id = splitId;
-        } else if (mySplit) row.split_id = null;
-        if (id) await upd('txs', id, row); else await ins('txs', row);
-        if (!withP && mySplit) await rem('splits', mySplit.id);
-      }, err);
+      save(() => id ? upd('txs', id, row) : ins('txs', row), err);
     });
   });
 }
@@ -636,89 +487,6 @@ function recSheet(id){
   });
 }
 
-function settleSheet(pid){
-  const b = balanceWith(pid), nm = personFirst(pid), accs = accList();
-  const dir = b > 0 ? 'in' : 'out';
-  openSheet(`<h2>Acertar contas com ${esc(personName(pid))}</h2>
-  <p class="csub" style="margin-top:-8px">${b > 0 ? `${esc(nm)} deve-te ${esc(fmt(b))}.` : `Deves ${esc(fmt(-b))} a ${esc(nm)}.`} Regista aqui o pagamento.</p>
-  <form id="sf">
-   <div class="seg"><label><input type="radio" name="dir" value="out" ${dir === 'out' ? 'checked' : ''}>Paguei a ${esc(nm)}</label><label><input type="radio" name="dir" value="in" ${dir === 'in' ? 'checked' : ''}>${esc(nm)} pagou-me</label></div>
-   <div class="fl2"><label class="fl">Valor (€)<input class="big" name="amount" inputmode="decimal" autocomplete="off" value="${esc(toInput(Math.abs(b)))}"></label>
-   <label class="fl">Data<input class="big" type="date" name="date" value="${today()}" required style="font-size:15px"></label></div>
-   ${accs.length ? `<label class="chk"><input type="checkbox" name="reg" checked> Registar também numa conta minha</label>
-   <label class="fl regacc">Conta<select name="acc">${accOpts(accs[0].id)}</select></label>` : ''}
-   <p class="note" style="margin-top:-4px">Um acerto muda o saldo da conta mas não conta como receita nem despesa: a despesa já foi contada quando a dividiram.</p>
-   <div class="err" id="ferr"></div>
-   <div class="fbtn"><button type="button" class="btn" data-act="close">Cancelar</button><button class="btn pri">Registar acerto</button></div>
-  </form>`, sh => {
-    const f = sh.querySelector('#sf');
-    const sync = () => { const r = sh.querySelector('.regacc'); if (r) r.hidden = !f.reg.checked; };
-    sync(); f.addEventListener('change', sync);
-    f.addEventListener('submit', e => {
-      e.preventDefault();
-      const amount = parseAmount(f.amount.value), err = sh.querySelector('#ferr');
-      if (!(amount > 0)) { err.textContent = 'Escreve o valor, por exemplo 41,18.'; return; }
-      const out = f.querySelector('input[name=dir]:checked').value === 'out', date = f.date.value || today();
-      save(async () => {
-        const s = await ins('splits', {kind:'settlement', creditor: out ? uid : pid, debtor: out ? pid : uid, amount, description:'Acerto de contas', date});
-        if (f.reg?.checked && f.acc?.value) await ins('txs', {type: out ? 'settle_out' : 'settle_in', amount, account_id:f.acc.value, date, note:`Acerto com ${nm}`, split_id:s.id, category_id:null, to_account_id:null});
-        toast('Acerto registado');
-      }, err);
-    });
-  });
-}
-
-function addPersonSheet(){
-  openSheet(`<h2>Adicionar pessoa</h2><form id="apf">
-   <label class="fl">Email da pessoa<input name="email" type="email" autocomplete="email" required placeholder="nome@exemplo.pt"></label>
-   <p class="note" style="margin-top:-4px">Tem de ser o email com que a pessoa criou conta nesta aplicação. Ela recebe um pedido e só depois de aceitar é que podem dividir despesas.</p>
-   <div class="err" id="ferr"></div>
-   <div class="fbtn"><button type="button" class="btn" data-act="close">Cancelar</button><button class="btn pri">Enviar pedido</button></div>
-  </form>`, sh => {
-    sh.querySelector('#apf').addEventListener('submit', async e => {
-      e.preventDefault();
-      const email = e.target.email.value.trim(), err = sh.querySelector('#ferr'), btn = sh.querySelector('.btn.pri');
-      if (!/^\S+@\S+\.\S+$/.test(email)) { err.textContent = 'Escreve um email válido.'; return; }
-      btn.disabled = true;
-      const {data, error} = await sb.rpc('request_connection', {target_email: email});
-      btn.disabled = false;
-      if (error) {
-        const m = error.message || '';
-        err.textContent = m.includes('NO_USER') ? 'Não existe nenhuma conta com esse email. Envia o link da aplicação a essa pessoa para ela criar conta primeiro.'
-          : m.includes('SELF') ? 'Esse é o teu próprio email.' : errMsg(error);
-        return;
-      }
-      await loadShared(); closeSheet(); render();
-      toast({pending:'Pedido enviado. Fica à espera que a pessoa aceite.', accepted:'Já estão ligados: essa pessoa tinha-te enviado um pedido.', exists_pending:'Já existe um pedido entre vocês, à espera de resposta.', exists_accepted:'Já partilham despesas.'}[data] || 'Pedido enviado.');
-    });
-  });
-}
-
-function splitSheet(sid){
-  const s = S.splits[sid]; if (!s) return;
-  const other = s.creditor === uid ? s.debtor : s.creditor, nm = personFirst(other), mine = s.created_by === uid;
-  const linked = myTxForSplit(sid);
-  if (s.kind === 'expense' && mine && linked) return txSheet(linked.id);
-  const canReg = s.kind === 'settlement' && !linked && accList().length;
-  const lines = s.kind === 'expense'
-    ? [['Despesa', s.description || s.category_name], ['Pago por', personName(s.creditor)], ['Valor total', fmt(s.total || s.amount)], ['A tua parte', fmt(s.amount)], ['Data', dayLabel(s.date)]]
-    : [['Quem pagou', s.creditor === uid ? 'Tu' : personName(s.creditor)], ['Quem recebeu', s.debtor === uid ? 'Tu' : personName(s.debtor)], ['Valor', fmt(s.amount)], ['Data', dayLabel(s.date)], ['Nas tuas contas', linked ? accName(linked.account_id) : 'Ainda não registado']];
-  openSheet(`<h2>${s.kind === 'expense' ? 'Despesa partilhada' : 'Acerto de contas'}</h2>
-  <table style="margin-bottom:12px"><tbody>${lines.map(([k, v]) => `<tr style="cursor:default"><td class="lbl" style="width:40%">${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</tbody></table>
-  ${s.kind === 'expense' && !mine ? `<p class="note">Registada por ${esc(nm)}. Só ${esc(nm)} pode alterar ou apagar esta despesa. A tua parte já conta nas tuas despesas do mês.</p>` : ''}
-  ${canReg ? `<form id="rgf" style="margin-top:12px"><label class="fl">Registar ${s.creditor === uid ? 'a saída' : 'a entrada'} do dinheiro na conta<select name="acc">${accOpts(accList()[0].id)}</select></label></form>` : ''}
-  <div class="err" id="ferr"></div>
-  <div class="fbtn">${mine ? `<button type="button" class="btn dng" data-act="delsplit" data-id="${esc(sid)}">Apagar</button>` : ''}<button type="button" class="btn" data-act="close">Fechar</button>${canReg ? '<button class="btn pri" data-act="regsettle" data-id="' + esc(sid) + '">Registar na conta</button>' : ''}</div>`);
-}
-
-function settleTxSheet(id){
-  const t = S.txs[id], s = splitOfTx(t);
-  openSheet(`<h2>Acerto de contas</h2>
-  <p class="csub">${t.type === 'settle_in' ? 'Dinheiro recebido' : 'Dinheiro pago'}: ${esc(fmt(t.amount))}, ${esc(dayLabel(t.date))}, na conta ${esc(accName(t.account_id))}.${s ? '' : ' O acerto partilhado já foi apagado.'}</p>
-  <p class="note">Apagar aqui só tira o movimento da tua conta. ${s && s.created_by === uid ? 'Para anular o acerto com a outra pessoa, apaga-o na página Partilhado.' : ''}</p>
-  <div class="fbtn"><button type="button" class="btn dng" data-act="deltx" data-id="${esc(id)}">Apagar movimento</button><button type="button" class="btn" data-act="close">Fechar</button></div>`);
-}
-
 function profileSheet(){
   openSheet(`<h2>O meu nome</h2><form id="pf">
    <label class="fl">Como te chamamos?<input name="name" maxlength="40" value="${esc(S.name)}" autocomplete="given-name" placeholder="O teu nome"></label>
@@ -729,7 +497,7 @@ function profileSheet(){
     sh.querySelector('#pf').addEventListener('submit', e => {
       e.preventDefault();
       const name = e.target.name.value.trim();
-      save(async () => { const {error} = await sb.auth.updateUser({data:{name}}); if (error) throw error; if (S.shareOk) await sb.from('profiles').update({name}).eq('id', uid); S.name = name; render(); }, sh.querySelector('#ferr'));
+      save(async () => { const {error} = await sb.auth.updateUser({data:{name}}); if (error) throw error; S.name = name; render(); }, sh.querySelector('#ferr'));
     });
   });
 }
@@ -749,38 +517,15 @@ async function del(k, id, label){
   try { await rem(k, id); toast(`${label} apagado`, () => ins(k, row)); }
   catch (e) { toast(errMsg(e)); }
 }
-// Apagar um movimento que eu dividi apaga também a divisão (a outra pessoa deixa de a ver).
-async function delTx(id){
-  const t = {...S.txs[id]}, s = splitOfTx(t), sp = s && s.created_by === uid && s.kind === 'expense' ? {...s} : null;
-  closeSheet();
-  try {
-    if (sp) await rem('splits', sp.id);
-    await rem('txs', id);
-    toast(sp ? 'Movimento e divisão apagados' : 'Movimento apagado', async () => { if (sp) await ins('splits', sp); await ins('txs', t); });
-  } catch (e) { toast(errMsg(e)); }
-}
-// Apagar uma divisão ou acerto que eu criei; o movimento ligado na minha conta também sai.
-async function delSplit(sid){
-  const s = {...S.splits[sid]}, t = myTxForSplit(sid), tc = t ? {...t} : null;
-  closeSheet();
-  try {
-    if (tc && s.kind === 'expense') { await rem('splits', sid); await upd('txs', tc.id, {split_id:null}); toast('Divisão apagada. O movimento ficou na tua conta, sem divisão.'); return; }
-    await rem('splits', sid);
-    if (tc) await rem('txs', tc.id);
-    toast('Acerto apagado', async () => { await ins('splits', s); if (tc) await ins('txs', tc); });
-  } catch (e) { toast(errMsg(e)); }
-}
 
 /* =================== exportar CSV =================== */
 function exportCsv(){
   const qv = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  const tipo = {expense:'Despesa', income:'Receita', transfer:'Transferência', settle_in:'Acerto recebido', settle_out:'Acerto pago'};
-  const eur = c => (c / 100).toFixed(2).replace('.', ',');
-  const lines = [['Data','Tipo','Valor','A minha parte','Dividido com','Conta','Conta destino','Categoria','Nota'].join(';')];
-  for (const t of allRows()) {
-    if (t.virtual) { const s = t.split; lines.push([t.date, 'Parte de despesa partilhada', '', eur(-s.amount), personName(s.creditor) + ' (pagou)', '', '', s.category_name, s.description].map(qv).join(';')); continue; }
-    const out = t.type === 'expense' || t.type === 'settle_out', sp = splitOfTx(t), split = sp && sp.kind === 'expense' && sp.creditor === uid;
-    lines.push([t.date, tipo[t.type], eur(out ? -t.amount : t.amount), t.type === 'expense' ? eur(-myShare(t)) : '', split ? personName(sp.debtor) : '', accName(t.account_id), t.to_account_id ? accName(t.to_account_id) : '', t.category_id ? catOf(t.category_id).name : '', t.note].map(qv).join(';'));
+  const tipo = {expense:'Despesa', income:'Receita', transfer:'Transferência'};
+  const lines = [['Data','Tipo','Valor','Conta','Conta destino','Categoria','Nota'].join(';')];
+  for (const t of txList()) {
+    const v = (t.type === 'expense' ? -t.amount : t.amount) / 100;
+    lines.push([t.date, tipo[t.type], v.toFixed(2).replace('.', ','), accName(t.account_id), t.to_account_id ? accName(t.to_account_id) : '', t.category_id ? catOf(t.category_id).name : '', t.note].map(qv).join(';'));
   }
   const blob = new Blob(['﻿' + lines.join('\r\n')], {type:'text/csv;charset=utf-8'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `movimentos-${today()}.csv`;
@@ -798,22 +543,8 @@ document.addEventListener('click', async e => {
   if (S.state !== 'ready') return;
   if (a === 'profile') return profileSheet();
   if (a === 'newtx') { if (!accList().length) return toast('Cria primeiro uma conta.'); return txSheet(); }
-  if (a === 'edittx') return /^settle/.test(S.txs[id]?.type) ? settleTxSheet(id) : txSheet(id);
-  if (a === 'deltx') return delTx(id);
-  if (a === 'splitrow') return splitSheet(id);
-  if (a === 'delsplit') return delSplit(id);
-  if (a === 'addperson') return addPersonSheet();
-  if (a === 'settle') return settleSheet(id);
-  if (a === 'accept') { try { await upd('conns', id, {status:'accepted'}); await loadPeople(); render(); toast('Ligação aceite. Já podem dividir despesas.'); } catch (er) { toast(errMsg(er)); } return; }
-  if (a === 'decline') { try { await rem('conns', id); toast('Pedido removido'); } catch (er) { toast(errMsg(er)); } return; }
-  if (a === 'unlink') { const c = connWith(id); if (!c) return; if (balanceWith(id)) return toast('Acertem as contas antes de deixar de partilhar.'); try { await rem('conns', c.id); toast(`Deixaste de partilhar com ${personFirst(id)}`); } catch (er) { toast(errMsg(er)); } return; }
-  if (a === 'regsettle') {
-    const s = S.splits[id], acc = $('#rgf [name=acc]')?.value; if (!s || !acc) return;
-    b.disabled = true;
-    try { await ins('txs', {type: s.creditor === uid ? 'settle_out' : 'settle_in', amount:s.amount, account_id:acc, date:s.date, note:`Acerto com ${personFirst(s.creditor === uid ? s.debtor : s.creditor)}`, split_id:s.id, category_id:null, to_account_id:null}); closeSheet(); toast('Registado na tua conta'); }
-    catch (er) { $('#ferr').textContent = errMsg(er); b.disabled = false; }
-    return;
-  }
+  if (a === 'edittx') return txSheet(id);
+  if (a === 'deltx') return del('txs', id, 'Movimento');
   if (a === 'goacc') { S.f.acc = id; S.f.cat = ''; S.f.type = ''; location.hash = 'movimentos'; return; }
   if (a === 'newacc') return accSheet();
   if (a === 'editacc') return accSheet(id);
