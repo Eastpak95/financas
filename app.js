@@ -1,5 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { TEMPLATES, detectTemplate, matchRule, suggestPattern, niceName, importKey, norm } from './bancos.js';
 
 /* =================== utilitários =================== */
 const $ = s => document.querySelector(s);
@@ -89,10 +90,10 @@ const FREQ = {monthly:'Todos os meses', weekly:'Todas as semanas', yearly:'Todos
 const ROUTES = [['inicio','Início','home'],['movimentos','Movimentos','list'],['partilhado','Partilhado','users'],['recorrentes','Fixos','repeat'],['contas','Contas','card']];
 const T = {accounts:'accounts', categories:'categories', recurring:'recurring', txs:'transactions'};
 const TS = {splits:'splits', conns:'connections'};
-const TT = {...T, ...TS};
+const TT = {...T, ...TS, rules:'import_rules'};
 
 /* =================== estado =================== */
-const S = {accounts:{}, categories:{}, recurring:{}, txs:{}, splits:{}, conns:{}, people:{}, shareOk:true, month: monthKey(today()), f:{q:'', acc:'', cat:'', type:''}, state:'loading', name:'', email:''};
+const S = {accounts:{}, categories:{}, recurring:{}, txs:{}, splits:{}, conns:{}, people:{}, shareOk:true, rules:{}, rulesOk:true, month: monthKey(today()), f:{q:'', acc:'', cat:'', type:''}, state:'loading', name:'', email:''};
 let sb = null, uid = null, channel = null, chartRO = null, lastLoad = 0, installEvt = null, noIconCol = false;
 const recovering = location.hash.includes('type=recovery');
 const appUrl = location.origin + location.pathname;
@@ -180,8 +181,13 @@ async function fetchAll(table){
 async function loadAll(){
   const res = await Promise.all(Object.values(T).map(fetchAll));
   Object.keys(T).forEach((k, i) => { S[k] = Object.fromEntries(res[i].map(r => [r.id, r])); });
-  await loadShared();
+  await Promise.all([loadShared(), loadRules()]);
   lastLoad = Date.now();
+}
+// Regras de importação: também opcionais (só existem depois de atualizar a base de dados).
+async function loadRules(){
+  try { const r = await fetchAll('import_rules'); S.rules = Object.fromEntries(r.map(x => [x.id, x])); S.rulesOk = true; }
+  catch { S.rules = {}; S.rulesOk = false; }
 }
 // A partilha é opcional: se a base de dados ainda não tiver as tabelas, o resto funciona na mesma.
 async function loadShared(){
@@ -216,6 +222,10 @@ function subscribe(){
       scheduleRender();
     });
   }
+  channel.on('postgres_changes', {event:'*', schema:'public', table:'import_rules', filter:`user_id=eq.${uid}`}, p => {
+    if (p.eventType === 'DELETE') { if (p.old?.id) delete S.rules[p.old.id]; } else if (p.new?.id) S.rules[p.new.id] = p.new;
+    if (route() === 'contas') scheduleRender();
+  });
   channel.on('postgres_changes', {event:'UPDATE', schema:'public', table:'profiles'}, p => { if (p.new?.id && S.people[p.new.id]) { S.people[p.new.id] = p.new; scheduleRender(); } });
   channel.subscribe();
 }
@@ -242,7 +252,7 @@ async function upd(k, id, row){ const data = await q(k, r => sb.from(TT[k]).upda
 async function rem(k, id){ const {error} = await sb.from(TT[k]).delete().eq('id', id); if (error) throw error; delete S[k][id]; render(); }
 
 /* =================== render =================== */
-const route = () => { const h = location.hash.slice(1); return ROUTES.some(r => r[0] === h) ? h : 'inicio'; };
+const route = () => { const h = location.hash.slice(1); return h === 'importar' || ROUTES.some(r => r[0] === h) ? h : 'inicio'; };
 function renderNav(){
   const r = route(), ready = S.state === 'ready';
   const badges = {recorrentes: ready ? pending().length : 0, partilhado: ready ? incoming().length : 0};
@@ -282,8 +292,9 @@ function render(){
   if (chartRO) { chartRO.disconnect(); chartRO = null; }
   if (S.state === 'loading') { m.innerHTML = `<div class="status">A carregar os teus dados…</div>`; return; }
   if (S.state === 'error') { m.innerHTML = `<div class="status"><p>Não foi possível carregar os dados.</p><button class="btn pri" data-act="reload">Tentar de novo</button></div>`; return; }
+  $('#fab').hidden = route() === 'importar';
   if (!accList(true).length) return renderWelcome(m);
-  ({inicio:vInicio, movimentos:vMov, partilhado:vPart, contas:vContas, recorrentes:vRec})[route()](m);
+  ({inicio:vInicio, movimentos:vMov, partilhado:vPart, contas:vContas, recorrentes:vRec, importar:vImport})[route()](m);
 }
 
 function renderWelcome(m){
@@ -378,7 +389,7 @@ function vInicio(m){
 
 function vMov(m){
   if (!$('#movShell')) {
-    m.innerHTML = `<div id="movShell"><div class="top"><div><h1>Movimentos</h1><p class="sub">Tudo o que entrou e saiu, dia a dia.</p></div><div id="movMon"></div></div>
+    m.innerHTML = `<div id="movShell"><div class="top"><div><h1>Movimentos</h1><p class="sub">Tudo o que entrou e saiu, dia a dia.</p></div><div class="fbtn" style="margin:0"><a class="btn" href="#importar">Importar extrato</a><div id="movMon"></div></div></div>
     <div class="filters"><input id="fq" type="search" placeholder="Procurar nas notas ou categorias" aria-label="Procurar">
     <select id="ftype" aria-label="Tipo"><option value="">Todos os tipos</option><option value="expense">Despesas</option><option value="income">Receitas</option><option value="transfer">Transferências e acertos</option></select>
     <select id="facc" aria-label="Conta"></select><select id="fcat" aria-label="Categoria"></select></div>
@@ -421,6 +432,7 @@ function vContas(m){
   <section class="card"><div class="hd"><div><h2>Contas</h2><p class="csub">Toca numa conta para a editar. Total das contas ativas: <span class="num" style="color:var(--ink)">${esc(fmt(total))}</span></p></div></div>${accTable(all, bal)}</section>
   <div class="grid g2">${['expense','income'].map(type => `<section class="card"><div class="hd"><div><h2>${type === 'expense' ? 'Categorias de despesa' : 'Categorias de receita'}</h2><p class="csub">${catList(type).length} categorias</p></div><button class="btn sm" data-act="newcat" data-type="${type}">${svg('plus')}Adicionar</button></div>
    <div class="rows">${catList(type).map(c => `<button class="r" data-act="editcat" data-id="${esc(c.id)}">${dot(c.color)}<span class="t"><strong>${esc(c.name)}</strong></span><span class="meta" style="display:inline">${counts[c.id] ? counts[c.id] + (counts[c.id] === 1 ? ' movimento' : ' movimentos') : ''}</span></button>`).join('') || '<div class="empty">Sem categorias.</div>'}</div></section>`).join('')}</div>
+  <div class="grid" style="margin-top:12px">${vRules()}</div>
   <div class="grid g2">
    <section class="card"><h2>Cópia de segurança</h2><p class="csub">Descarrega todos os movimentos num ficheiro que abre no Excel ou no Google Sheets.</p><button class="btn" data-act="export">Descarregar CSV</button></section>
    <section class="card"><h2>Perfil e telemóvel</h2><p class="csub">Sessão iniciada como ${esc(S.email)}.</p>
@@ -470,6 +482,253 @@ function sharedRow(s){
     amt = fmt(s.amount); cls = 'tf';
   }
   return `<button class="r" data-act="splitrow" data-id="${esc(s.id)}">${dot(s.kind === 'expense' ? (s.category_color || SHARED_CAT.color) : '#B8BDC4')}<span class="t"><strong>${esc(title)}</strong><span>${esc(sub)}</span></span><span class="meta">${esc(shortDate(s.date))}</span><span class="amt ${cls}">${esc(amt)}</span></button>`;
+}
+
+/* =================== importar extratos =================== */
+// Leitor de Excel (SheetJS), carregado só quando é preciso.
+const XLSX_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+let xlsxReady = null;
+const loadXLSX = () => xlsxReady ||= new Promise((res, rej) => {
+  if (window.XLSX) return res(window.XLSX);
+  const s = document.createElement('script'); s.src = XLSX_URL; s.async = true;
+  s.onload = () => window.XLSX ? res(window.XLSX) : rej(new Error('XLSX'));
+  s.onerror = () => { xlsxReady = null; rej(new Error('Não foi possível carregar o leitor de Excel. Verifica a ligação à internet.')); };
+  document.head.appendChild(s);
+});
+async function readSheetRows(file){
+  const X = await loadXLSX();
+  const buf = await file.arrayBuffer();
+  const isCsv = /\.csv$/i.test(file.name);
+  const wb = X.read(buf, {type:'array', raw:isCsv});
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  return X.utils.sheet_to_json(ws, {header:1, raw:true, defval:null, blankrows:true});
+}
+
+let IMP = null; // {accId, tpl, rows:[…], bankBal, bankDate, adjust}
+const rulesArr = () => Object.values(S.rules);
+const defaultCat = type => catList(type).find(c => /^outr/i.test(c.name))?.id || '';
+
+function buildImport(tpl, accId, parsed){
+  const existing = new Set(Object.values(S.txs).map(t => t.import_key).filter(Boolean));
+  const seen = {}, fr = friends();
+  const rows = parsed.map((mv, i) => {
+    const base = importKey(tpl.id, accId, mv); seen[base] = (seen[base] ?? -1) + 1;
+    const key = importKey(tpl.id, accId, mv, seen[base]);
+    const rule = matchRule(mv.desc, rulesArr());
+    const type = mv.amount < 0 ? 'expense' : 'income';
+    const pattern = rule ? rule.pattern : suggestPattern(mv.desc);
+    const ruleCat = rule?.category_id && S.categories[rule.category_id]?.type === type ? rule.category_id : '';
+    const withP = type === 'expense' && rule?.split_with && fr.includes(rule.split_with) ? rule.split_with : '';
+    return {i, ...mv, key, dup: existing.has(key), rule, type, abs: Math.abs(mv.amount), pattern,
+      name: (rule && rule.name) || niceName(pattern), cat: ruleCat || defaultCat(type),
+      include: !existing.has(key) && !(rule && rule.ignore), action: rule ? 'keep' : 'rule',
+      withP, pct: withP ? Number(rule.split_pct ?? 50) : 50, touched: false};
+  });
+  // saldo mais recente do extrato (o ficheiro pode vir por ordem crescente ou decrescente)
+  const withBal = parsed.filter(m => m.balance != null);
+  let latest = null;
+  if (withBal.length) {
+    const asc = withBal[0].date <= withBal[withBal.length - 1].date;
+    latest = asc ? withBal[withBal.length - 1] : withBal[0];
+  }
+  const hadTx = Object.values(S.txs).some(t => t.account_id === accId || t.to_account_id === accId);
+  IMP = {accId, tpl, rows, bankBal: latest?.balance ?? null, bankDate: latest?.date || null, adjust: !hadTx};
+}
+
+function impNumbers(){
+  const rows = IMP.rows.filter(r => !r.dup), inc = rows.filter(r => r.include);
+  const delta = inc.reduce((s, r) => s + r.amount, 0);
+  const after = (balances()[IMP.accId] || 0) + delta;
+  return {rows, inc, after, diff: IMP.bankBal == null ? 0 : IMP.bankBal - after};
+}
+
+function vImport(m){
+  if (!IMP?.rows) {
+    const accs = accList();
+    m.innerHTML = `<div class="top"><div><h1>Importar extrato</h1><p class="sub">Lê os movimentos do ficheiro Excel que exportas do homebanking. Revês tudo antes de gravar.</p></div><a class="btn" href="#movimentos">Voltar</a></div>
+    ${!S.rulesOk ? `<section class="card" style="margin-bottom:12px"><h2>Falta atualizar a base de dados</h2><p class="csub">Para importar extratos, corre outra vez o ficheiro supabase/schema.sql no SQL Editor do Supabase. Não apaga nada do que já tens.</p></section>` : ''}
+    <section class="card narrow"><form id="impf">
+     <label class="fl">Conta onde entram os movimentos<select name="acc">${accOpts(IMP?.accId || accs[0]?.id)}</select></label>
+     <label class="fl">Ficheiro do banco<input type="file" name="file" accept=".xlsx,.xls,.csv" required style="padding:6px 10px"></label>
+     <p class="note" style="margin-top:0">Formatos que a aplicação já conhece: ${TEMPLATES.map(t => esc(t.name)).join(', ')}. Se o teu banco ainda não estiver na lista, a aplicação avisa.</p>
+     <div class="err" id="ferr"></div>
+     <div class="fbtn"><button class="btn pri" ${S.rulesOk ? '' : 'disabled'}>Ler ficheiro</button></div>
+    </form></section>`;
+    $('#impf').addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = e.target, err = $('#ferr'), btn = f.querySelector('.btn.pri'), file = f.file.files[0];
+      if (!file) { err.textContent = 'Escolhe o ficheiro do banco.'; return; }
+      btn.disabled = true; btn.textContent = 'A ler…'; err.textContent = '';
+      try {
+        const rows = await readSheetRows(file);
+        const tpl = detectTemplate(rows);
+        if (!tpl) throw new Error('Ainda não conheço o formato deste ficheiro. Envia um exemplo para ser acrescentado à aplicação.');
+        const parsed = tpl.parse(rows);
+        if (!parsed.length) throw new Error('Não encontrei movimentos neste ficheiro.');
+        buildImport(tpl, f.acc.value, parsed);
+        render(); window.scrollTo(0, 0);
+      } catch (ex) { err.textContent = ex.message || 'Não foi possível ler o ficheiro.'; btn.disabled = false; btn.textContent = 'Ler ficheiro'; }
+    });
+    return;
+  }
+  const {rows} = impNumbers();
+  const dups = IMP.rows.length - rows.length;
+  const fresh = rows.filter(r => !r.rule), known = rows.filter(r => r.rule);
+  const dates = IMP.rows.map(r => r.date).sort();
+  m.innerHTML = `<div class="top"><div><h1>Rever importação</h1><p class="sub">${esc(IMP.tpl.name)}, conta ${esc(accName(IMP.accId))}. ${IMP.rows.length} movimentos de ${esc(shortDate(dates[0]))} a ${esc(shortDate(dates[dates.length - 1]))}.</p></div><button class="btn" data-act="impcancel">Escolher outro ficheiro</button></div>
+  <div class="stats impstats">
+   <div class="card stat"><div class="k">Novos</div><div class="v">${fresh.length}</div><div class="h">descrições sem regra</div></div>
+   <div class="card stat"><div class="k">Reconhecidos</div><div class="v">${known.length}</div><div class="h">pelas tuas regras</div></div>
+   <div class="card stat"><div class="k">Já importados</div><div class="v">${dups}</div><div class="h">ficam de fora</div></div>
+  </div>
+  <div id="impBal"></div>
+  ${fresh.length ? `<section class="card" style="margin-top:12px"><h2>Novos</h2><p class="csub">Dá um nome e uma categoria. A regra fica guardada e, nas próximas importações, estes movimentos já vêm preenchidos. Movimentos com o mesmo texto são preenchidos em conjunto.</p><div class="imp">${fresh.map(impRow).join('')}</div></section>` : ''}
+  ${known.length ? `<section class="card" style="margin-top:12px"><h2>Reconhecidos pelas tuas regras</h2><p class="csub">Já vêm preenchidos. Podes mudar algum só nesta importação. Para mudar a regra, vai a Contas.</p><div class="imp">${known.map(impRow).join('')}</div></section>` : ''}
+  ${!rows.length ? `<section class="card" style="margin-top:12px"><p class="csub" style="margin:0">Todos os movimentos deste ficheiro já tinham sido importados. Não há nada novo.</p></section>` : ''}
+  <div class="impbar"><span id="impCount"></span><span style="flex:1"></span><button class="btn" data-act="impcancel">Cancelar</button><button class="btn pri" data-act="impsave" id="impSave">Importar</button></div>`;
+  impRefresh();
+}
+
+function impRow(r){
+  const fr = friends(), out = r.type === 'expense';
+  const catSel = `<select data-f="cat" aria-label="Categoria"><option value="">Sem categoria</option>${catList(r.type).map(c => `<option value="${esc(c.id)}" ${c.id === r.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
+  const split = out && fr.length ? `<select data-f="withP" aria-label="Dividir com"><option value="">Não dividir</option>${fr.map(p => `<option value="${esc(p)}" ${p === r.withP ? 'selected' : ''}>Dividir com ${esc(personFirst(p))}</option>`).join('')}</select>
+    <label class="pctl" ${r.withP ? '' : 'hidden'}><input data-f="pct" inputmode="decimal" value="${esc(String(r.pct).replace('.', ','))}" aria-label="A minha parte em %">% meu</label>` : '';
+  const ruleLine = r.rule
+    ? `<div class="impr lbl">${r.rule.ignore ? 'A tua regra manda ignorar' : 'Regra'}: contém “${esc(r.rule.pattern)}”</div>`
+    : `<div class="impr"><select data-f="action" aria-label="Nas próximas importações"><option value="rule" ${r.action === 'rule' ? 'selected' : ''}>Guardar regra para quando contém</option><option value="ignore" ${r.action === 'ignore' ? 'selected' : ''}>Ignorar sempre quando contém</option><option value="none" ${r.action === 'none' ? 'selected' : ''}>Não guardar regra</option></select>
+       <input data-f="pattern" value="${esc(r.pattern)}" aria-label="Texto da regra" ${r.action === 'none' ? 'hidden' : ''}></div>`;
+  return `<div class="improw ${r.include ? '' : 'off'}" data-i="${r.i}">
+   <input type="checkbox" data-f="include" ${r.include ? 'checked' : ''} aria-label="Importar este movimento">
+   <div class="impm">
+    <div class="impt"><span class="lbl num">${esc(shortDate(r.date))}</span><span class="bank" title="${esc(r.desc)}">${esc(r.desc)}</span><span class="amt ${out ? '' : 'in'}">${out ? '−' : '+'}${esc(fmt(r.abs))}</span></div>
+    <div class="impf"><input data-f="name" value="${esc(r.name)}" maxlength="60" aria-label="Nome">${catSel}${split}</div>
+    ${ruleLine}
+   </div></div>`;
+}
+
+function impRefresh(){
+  const {inc, after, diff} = impNumbers();
+  const c = $('#impCount'); if (c) c.textContent = `${inc.length} ${inc.length === 1 ? 'movimento' : 'movimentos'} para importar`;
+  const b = $('#impSave'); if (b) { b.textContent = `Importar ${inc.length || ''}`.trim(); b.disabled = !inc.length; }
+  const box = $('#impBal'); if (!box) return;
+  if (IMP.bankBal == null) { box.innerHTML = ''; return; }
+  box.innerHTML = `<section class="card" style="margin-top:12px"><h2>Saldo</h2>
+   <p class="csub" style="margin-bottom:0">No extrato, o saldo a ${esc(shortDate(IMP.bankDate))} era <b class="num" style="color:var(--ink);font-weight:500">${esc(fmt(IMP.bankBal))}</b>. Depois de importar, a conta ${esc(accName(IMP.accId))} fica com <b class="num" style="color:var(--ink);font-weight:500">${esc(fmt(after))}</b> na aplicação.${diff ? '' : ' Batem certo.'}</p>
+   ${diff ? `<label class="chk" style="margin:10px 0 0"><input type="checkbox" id="impAdj" ${IMP.adjust ? 'checked' : ''}> Ajustar o saldo inicial da conta em ${diff > 0 ? '+' : '−'}${esc(fmt(Math.abs(diff)))} para ficar igual ao banco</label>
+    <p class="note">Faz sentido quando começas a importar ou se faltaram movimentos antigos. Se ignoraste transferências entre as tuas contas, a diferença pode ser normal.</p>` : ''}</section>`;
+  $('#impAdj')?.addEventListener('change', e => { IMP.adjust = e.target.checked; });
+}
+
+// Alterações na lista: guardar no estado e copiar para movimentos novos com o mesmo texto.
+function impChange(e){
+  const el = e.target.closest('[data-f]'), rowEl = e.target.closest('.improw'); if (!el || !rowEl || !IMP) return;
+  const r = IMP.rows[+rowEl.dataset.i], f = el.dataset.f;
+  const val = el.type === 'checkbox' ? el.checked : el.value;
+  r[f] = f === 'pct' ? Number(String(val).replace(',', '.')) : val;
+  if (f !== 'include' && f !== 'pattern') r.touched = true;
+  if (f === 'include') rowEl.classList.toggle('off', !val);
+  if (f === 'withP') rowEl.querySelector('.pctl').hidden = !val;
+  if (f === 'action') {
+    rowEl.querySelector('[data-f=pattern]').hidden = val === 'none';
+    if (val === 'ignore') { r.include = false; rowEl.querySelector('[data-f=include]').checked = false; rowEl.classList.add('off'); }
+  }
+  if (e.type === 'change' && !r.rule && ['name','cat','withP','pct','action'].includes(f)) {
+    for (const o of IMP.rows) {
+      if (o === r || o.rule || o.dup || o.touched || o.pattern !== r.pattern || o.type !== r.type) continue;
+      o[f] = r[f];
+      const oe = document.querySelector(`.improw[data-i="${o.i}"]`); if (!oe) continue;
+      const inp = oe.querySelector(`[data-f="${f}"]`); if (inp) inp.value = f === 'pct' ? String(r.pct).replace('.', ',') : r[f];
+      if (f === 'withP') oe.querySelector('.pctl').hidden = !r[f];
+      if (f === 'action') { oe.querySelector('[data-f=pattern]').hidden = r[f] === 'none'; if (r[f] === 'ignore') { o.include = false; oe.querySelector('[data-f=include]').checked = false; oe.classList.add('off'); } }
+    }
+  }
+  impRefresh();
+}
+document.addEventListener('input', e => { if (e.target.closest('.imp')) impChange(e); });
+document.addEventListener('change', e => { if (e.target.closest('.imp')) impChange(e); });
+
+async function impSave(btn){
+  const {rows, inc, diff} = impNumbers();
+  for (const r of inc) if (r.type === 'expense' && r.withP && !(r.pct >= 0 && r.pct < 100)) { toast(`A tua parte em “${r.name}” tem de ser entre 0% e 99%.`); return; }
+  btn.disabled = true; btn.textContent = 'A importar…';
+  try {
+    // 1. regras novas (uma por texto)
+    const have = new Set(rulesArr().map(r => r.pattern)), newRules = [];
+    for (const r of rows) {
+      if (r.rule || r.action === 'none') continue;
+      const p = norm(r.pattern).slice(0, 80);
+      if (p.length < 2 || have.has(p)) continue;
+      have.add(p);
+      const ig = r.action === 'ignore';
+      newRules.push({pattern:p, name: ig ? '' : r.name.trim().slice(0, 60), category_id: ig ? null : (r.cat || null), ignore: ig,
+        split_with: !ig && r.type === 'expense' && r.withP ? r.withP : null, split_pct: !ig && r.type === 'expense' && r.withP ? r.pct : null});
+    }
+    if (newRules.length) { const {data, error} = await sb.from('import_rules').insert(newRules).select(); if (error) throw error; for (const x of data) S.rules[x.id] = x; }
+    // 2. divisões das despesas partilhadas
+    const toSplit = inc.filter(r => r.type === 'expense' && r.withP);
+    const splitIds = new Map();
+    if (toSplit.length) {
+      const sRows = toSplit.map(r => { const c = catOf(r.cat); return {kind:'expense', creditor:uid, debtor:r.withP, amount:Math.max(1, Math.round(r.abs * (100 - r.pct) / 100)), total:r.abs, description:(r.name || r.desc).slice(0, 120), category_name:(r.cat ? c.name : '').slice(0, 40), category_color:r.cat ? c.color : '', date:r.date}; });
+      const {data, error} = await sb.from('splits').insert(sRows).select(); if (error) throw error;
+      data.forEach((s, k) => { S.splits[s.id] = s; splitIds.set(toSplit[k], s.id); });
+    }
+    // 3. movimentos (em blocos; os já existentes são ignorados pela base de dados)
+    const txRows = inc.map(r => ({type:r.type, amount:r.abs, account_id:IMP.accId, date:r.date, note:(r.name || '').trim().slice(0, 120), category_id:r.cat || null, to_account_id:null, bank_desc:r.desc.slice(0, 200), import_key:r.key, split_id:splitIds.get(r) || null}));
+    let done = 0;
+    for (let k = 0; k < txRows.length; k += 200) {
+      const {data, error} = await sb.from('transactions').upsert(txRows.slice(k, k + 200), {onConflict:'user_id,import_key', ignoreDuplicates:true}).select();
+      if (error) throw error;
+      for (const t of data || []) { S.txs[t.id] = t; done++; }
+    }
+    // 4. acertar o saldo inicial, se pedido
+    if (IMP.adjust && diff) { const a = S.accounts[IMP.accId]; await upd('accounts', a.id, {initial:(a.initial || 0) + diff}); }
+    const last = inc.map(r => r.date).sort().pop();
+    IMP = null; S.month = monthKey(last || today()); S.f = {q:'', acc:'', cat:'', type:'', person:S.f.person};
+    toast(`${done} ${done === 1 ? 'movimento importado' : 'movimentos importados'}${newRules.length ? `, ${newRules.length} ${newRules.length === 1 ? 'regra nova' : 'regras novas'}` : ''}`);
+    location.hash = 'movimentos';
+  } catch (e) {
+    btn.disabled = false; btn.textContent = 'Importar';
+    toast(/import_key|bank_desc|import_rules/.test(e?.message || '') ? 'Falta atualizar a base de dados: corre outra vez o supabase/schema.sql.' : errMsg(e));
+  }
+}
+
+function vRules(){
+  const list = rulesArr().sort((a, b) => a.pattern.localeCompare(b.pattern));
+  return `<section class="card"><div class="hd"><div><h2>Regras de importação</h2><p class="csub">Como as descrições do banco passam a nomes teus. Só tu as vês.</p></div><div class="fbtn" style="margin:0"><button class="btn sm" data-act="newrule">${svg('plus')}Nova regra</button><a class="btn sm pri" href="#importar">Importar extrato</a></div></div>
+   ${!S.rulesOk ? '<p class="note">Falta atualizar a base de dados para usar a importação: corre outra vez o supabase/schema.sql.</p>'
+     : list.length ? `<div class="rows">${list.map(r => `<button class="r" data-act="editrule" data-id="${esc(r.id)}"><span class="t"><strong>Contém “${esc(r.pattern)}”</strong><span>${r.ignore ? 'Ignorar' : `${esc(r.name || 'sem nome')}${r.category_id ? ', ' + esc(catOf(r.category_id).name) : ''}${r.split_with ? `, dividido com ${esc(personFirst(r.split_with))}` : ''}`}</span></span></button>`).join('')}</div>`
+     : '<div class="empty">Ainda não tens regras. São criadas quando importas o primeiro extrato.</div>'}</section>`;
+}
+
+function ruleSheet(id){
+  const r = id ? S.rules[id] : null, fr = friends();
+  const catOptsAll = ['expense','income'].map(t => `<optgroup label="${t === 'expense' ? 'Despesas' : 'Receitas'}">${catList(t).map(c => `<option value="${esc(c.id)}" ${c.id === r?.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+  openSheet(`<h2>${r ? 'Editar regra' : 'Nova regra'}</h2><form id="rlf" data-split="${r?.split_with ? '1' : ''}">
+   <label class="fl">Quando a descrição do banco contém<input name="pattern" required maxlength="80" value="${esc(r?.pattern || '')}" placeholder="Ex.: CONTINENTE" autocomplete="off" style="text-transform:uppercase"></label>
+   <label class="chk"><input type="checkbox" name="ignore" ${r?.ignore ? 'checked' : ''}> Ignorar estes movimentos (não importar)</label>
+   <div class="rl-apply" ${r?.ignore ? 'hidden' : ''}>
+    <div class="fl2"><label class="fl">Nome a usar<input name="name" maxlength="60" value="${esc(r?.name || '')}" autocomplete="off"></label>
+    <label class="fl">Categoria<select name="cat"><option value="">Sem categoria</option>${catOptsAll}</select></label></div>
+    ${fr.length ? `<div class="fl2"><label class="fl">Dividir com (só despesas)<select name="with"><option value="">Não dividir</option>${fr.map(p => `<option value="${esc(p)}" ${p === r?.split_with ? 'selected' : ''}>${esc(personName(p))}</option>`).join('')}</select></label>
+    <label class="fl sp">A minha parte (%)<input name="pct" inputmode="decimal" value="${esc(String(r?.split_pct ?? 50).replace('.', ','))}"></label></div>` : ''}
+   </div>
+   <p class="note" style="margin-top:0">Se várias regras servirem, conta a de texto mais comprido. As regras aplicam-se às importações seguintes; os movimentos já importados não mudam.</p>
+   <div class="err" id="ferr"></div>${fbtns(r && 'delrule', id)}
+  </form>`, sh => {
+    const f = sh.querySelector('#rlf');
+    f.addEventListener('change', () => { sh.querySelector('.rl-apply').hidden = f.ignore.checked; if (f.with) f.dataset.split = f.with.value ? '1' : ''; });
+    f.addEventListener('submit', e => {
+      e.preventDefault();
+      const pattern = norm(f.pattern.value).slice(0, 80), err = sh.querySelector('#ferr'), ig = f.ignore.checked;
+      if (pattern.length < 2) { err.textContent = 'Escreve pelo menos 2 letras.'; return; }
+      if (rulesArr().some(x => x.pattern === pattern && x.id !== id)) { err.textContent = 'Já existe uma regra com este texto.'; return; }
+      const withP = !ig && f.with?.value || null, pct = withP ? Number(String(f.pct.value).replace(',', '.')) : null;
+      if (withP && !(pct >= 0 && pct < 100)) { err.textContent = 'A tua parte tem de ser entre 0% e 99%.'; return; }
+      const row = {pattern, ignore:ig, name: ig ? '' : f.name.value.trim(), category_id: ig ? null : (f.cat.value || null), split_with:withP, split_pct:pct};
+      save(() => id ? upd('rules', id, row) : ins('rules', row), err);
+    });
+  });
 }
 
 /* =================== folhas (formulários) =================== */
@@ -830,6 +1089,11 @@ document.addEventListener('click', async e => {
   if (a === 'editrec') return recSheet(id);
   if (a === 'delrec') return del('recurring', id, 'Movimento fixo');
   if (a === 'export') return exportCsv();
+  if (a === 'impcancel') { IMP = IMP ? {accId:IMP.accId} : null; return render(); }
+  if (a === 'impsave') return impSave(b);
+  if (a === 'newrule') return ruleSheet();
+  if (a === 'editrule') return ruleSheet(id);
+  if (a === 'delrule') return del('rules', id, 'Regra');
   if (a === 'install' && installEvt) { installEvt.prompt(); installEvt = null; return; }
   if (a === 'penok' || a === 'penskip' || a === 'penall') {
     const pend = pending();

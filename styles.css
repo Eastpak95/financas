@@ -233,3 +233,27 @@ form:not([data-split="1"]) .sp{display:none}
 select.pick{min-height:32px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--card);padding:0 8px;font-size:13.5px}
 a.r:hover{background:var(--hover)}
 a.r{padding-left:6px;padding-right:6px;margin:0 -6px;width:calc(100% + 12px);border-radius:4px}
+
+/* importação */
+.imp{display:grid}
+.improw{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line-2)}
+.improw:last-child{border-bottom:0}
+.improw>input[type=checkbox]{width:18px;height:18px;margin-top:3px;accent-color:var(--acc);flex:none}
+.improw.off .impm{opacity:.5}
+.impm{flex:1;display:grid;gap:6px}
+.impt{display:flex;gap:10px;align-items:baseline}
+.impt .bank{flex:1;font-size:13px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.impf,.impr{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.impf input,.impf select,.impr input,.impr select{min-height:32px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--card);padding:0 8px;font-size:14px}
+.impf [data-f=name]{flex:1 1 200px}
+.impf select{flex:0 1 190px}
+.impr select{font-size:13px;color:var(--ink-2)}
+.impr [data-f=pattern]{flex:1 1 180px;font-size:13px;text-transform:uppercase;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.pctl{display:inline-flex;align-items:center;gap:4px;font-size:13px;color:var(--mute)}
+.pctl input{width:4.5em;text-align:right}
+.impbar{position:sticky;bottom:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--bg);border-top:1px solid var(--line);padding:10px 0;margin-top:12px;font-size:13.5px;color:var(--mute);z-index:5}
+@media(max-width:900px){.impbar{bottom:calc(56px + env(safe-area-inset-bottom))}}
+@media(max-width:720px){.impf select{flex:1 1 45%}.impt{flex-wrap:wrap}.impt .bank{flex-basis:100%;order:3;white-space:normal}}
+.stats.impstats{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:720px){.impstats .stat{padding:10px 12px}.impstats .stat .v{font-size:20px}.impstats .stat .h{display:none}}
+.impt .amt{margin-left:auto}

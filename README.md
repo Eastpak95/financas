@@ -19,6 +19,22 @@ gráficos mensais, pesquisa e filtros, exportação para CSV e **despesas partil
 
 Só quem registou uma despesa dividida a pode alterar ou apagar. A outra pessoa vê-a, mas não a muda.
 
+## Importar extratos do banco
+
+1. Exporta os movimentos do homebanking em **Excel** (sem abrir nem gravar o ficheiro antes).
+2. Em **Movimentos → Importar extrato**, escolhe a conta e o ficheiro. A aplicação reconhece o banco pelo ficheiro.
+3. Revês a lista antes de gravar:
+   - **Novos:** dás um nome e uma categoria (e, se quiseres, divides com alguém). Fica guardada uma **regra**
+     do tipo "quando a descrição contém FARMACIA SANTA CRUZ, chamar Farmácia, categoria Saúde".
+     Podes escolher "Ignorar sempre", por exemplo para transferências entre as tuas contas.
+   - **Reconhecidos:** já vêm preenchidos pelas tuas regras.
+   - **Já importados:** ficam de fora automaticamente, por isso podes importar o mesmo período várias vezes.
+4. A aplicação compara o saldo final do extrato com o saldo da conta e, se quiseres, acerta o saldo inicial.
+
+Os **modelos de cada banco** fazem parte da aplicação (ficheiro `bancos.js`) e servem para todos os
+utilizadores. As **regras de nomes** são de cada pessoa e só ela as vê. Podes vê-las e alterá-las em **Contas**.
+Para acrescentar outro banco, basta um ficheiro de exemplo desse banco.
+
 ---
 
 ## Instalação — cerca de 20 minutos, só uma vez
@@ -74,6 +90,10 @@ Assim, os links dos emails de confirmação e de recuperação da palavra-passe 
 
 ## Atualizar a aplicação
 
+**Para a versão 9 (importar extratos):** volta a correr o `supabase/schema.sql` no SQL Editor do Supabase
+(acrescenta as regras de importação e não apaga nada). No GitHub carrega os ficheiros novos e alterados:
+`bancos.js` (novo), `app.js`, `styles.css`, `sw.js`, `README.md` e `supabase/schema.sql`.
+
 **Para a versão 8 (despesas partilhadas):** volta a correr o ficheiro `supabase/schema.sql` no SQL Editor do
 Supabase. Acrescenta as tabelas da partilha e não apaga nada. Depois carrega no GitHub todos os ficheiros
 **exceto o `config.js`**. Sem este passo, a aplicação funciona na mesma, mas a página Partilhado pede-te para
@@ -93,6 +113,7 @@ em `sw.js` (`financas-v1` → `financas-v2`), para os telemóveis receberem a ve
 | --- | --- |
 | `index.html`, `styles.css`, `app.js` | A aplicação |
 | `config.js` | Endereço e chave do teu Supabase |
+| `bancos.js` | Modelos de importação de cada banco (iguais para todos) |
 | `supabase/schema.sql` | Tabelas, regras de acesso e funções da base de dados (incluindo a partilha) |
 | `manifest.webmanifest`, `sw.js`, `icons/` | O que a torna instalável no telemóvel |
 

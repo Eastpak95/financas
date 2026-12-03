@@ -264,13 +264,44 @@ begin
   return new;
 end $$;
 
+-- =====================================================================
+-- IMPORTAÇÃO DE EXTRATOS (v9): regras de nomes de cada utilizador
+-- =====================================================================
+-- Os modelos de cada banco estão no código da aplicação (bancos.js) e são iguais para todos.
+-- As regras ("quando a descrição contém X, chamar Y, categoria Z") são de cada pessoa.
+create table if not exists public.import_rules (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  pattern     text not null check (char_length(pattern) between 2 and 80),   -- texto em MAIÚSCULAS, sem acentos
+  name        text not null default '' check (char_length(name) <= 60),
+  category_id uuid references public.categories(id) on delete set null,
+  ignore      boolean not null default false,                                -- não importar estes movimentos
+  split_with  uuid references auth.users(id) on delete set null,             -- dividir automaticamente com esta pessoa
+  split_pct   numeric(5,2) check (split_pct is null or (split_pct >= 0 and split_pct < 100)),  -- a minha parte (%)
+  created_at  timestamptz not null default now(),
+  constraint import_rules_unique unique (user_id, pattern)
+);
+
+alter table public.import_rules enable row level security;
+drop policy if exists "own rows" on public.import_rules;
+create policy "own rows" on public.import_rules for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid())
+              and (category_id is null or exists (select 1 from public.categories c where c.id = category_id and c.user_id = (select auth.uid())))
+              and (split_with is null or public.is_connected((select auth.uid()), split_with)));
+
+-- Cada movimento importado guarda a descrição original do banco e uma chave que impede duplicados
+alter table public.transactions add column if not exists bank_desc text check (bank_desc is null or char_length(bank_desc) <= 200);
+alter table public.transactions add column if not exists import_key text check (import_key is null or char_length(import_key) <= 300);
+create unique index if not exists transactions_import_key on public.transactions (user_id, import_key);
+
 -- ---------------------------------------------------------------------
 -- Sincronização em tempo real entre telemóvel e computador
 -- ---------------------------------------------------------------------
 do $$
 declare t text;
 begin
-  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits'] loop
+  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits','import_rules'] loop
     if not exists (select 1 from pg_publication_tables
                    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
       execute format('alter publication supabase_realtime add table public.%I', t);
