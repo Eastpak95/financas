@@ -257,3 +257,12 @@ a.r{padding-left:6px;padding-right:6px;margin:0 -6px;width:calc(100% + 12px);bor
 .stats.impstats{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media(max-width:720px){.impstats .stat{padding:10px 12px}.impstats .stat .v{font-size:20px}.impstats .stat .h{display:none}}
 .impt .amt{margin-left:auto}
+
+/* entidades */
+.r.ent{align-items:flex-start;padding-top:10px;padding-bottom:10px}
+.r.ent .tr{display:block;height:4px;border-radius:2px;background:var(--line-2);overflow:hidden;margin-top:4px;max-width:420px}
+.r.ent .tr i{display:block;height:100%;background:var(--acc);opacity:.75}
+.r.ent .t>span:first-child span{font-size:13px;color:var(--mute)}
+.amt small{display:block;font-size:12px;color:var(--mute);font-weight:400}
+.only-m{display:none}
+@media(max-width:900px){.only-m{display:inline-flex}}

@@ -295,13 +295,82 @@ alter table public.transactions add column if not exists bank_desc text check (b
 alter table public.transactions add column if not exists import_key text check (import_key is null or char_length(import_key) <= 300);
 create unique index if not exists transactions_import_key on public.transactions (user_id, import_key);
 
+-- =====================================================================
+-- ENTIDADES (v10): onde compraste ou de quem recebeste (Continente, Pingo Doce…)
+-- =====================================================================
+create table if not exists public.entities (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name        text not null check (char_length(name) between 1 and 60),
+  category_id uuid references public.categories(id) on delete set null,   -- categoria habitual
+  created_at  timestamptz not null default now()
+);
+create unique index if not exists entities_user_name on public.entities (user_id, lower(name));
+
+alter table public.entities enable row level security;
+drop policy if exists "own rows" on public.entities;
+create policy "own rows" on public.entities for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid())
+              and (category_id is null or exists (select 1 from public.categories c where c.id = category_id and c.user_id = (select auth.uid()))));
+
+alter table public.transactions add column if not exists entity_id uuid references public.entities(id) on delete set null;
+alter table public.recurring    add column if not exists entity_id uuid references public.entities(id) on delete set null;
+alter table public.import_rules add column if not exists entity_id uuid references public.entities(id) on delete set null;
+create index if not exists transactions_entity on public.transactions (entity_id);
+
+-- Um movimento só pode usar contas, categorias, entidades e divisões da própria pessoa
+create or replace function public.check_tx_refs() returns trigger
+language plpgsql security invoker as $$
+begin
+  if not exists (select 1 from public.accounts where id = new.account_id and user_id = new.user_id)
+     or (new.to_account_id is not null and not exists (select 1 from public.accounts where id = new.to_account_id and user_id = new.user_id))
+     or (new.category_id is not null and not exists (select 1 from public.categories where id = new.category_id and user_id = new.user_id))
+     or (new.entity_id is not null and not exists (select 1 from public.entities where id = new.entity_id and user_id = new.user_id))
+     or (new.split_id is not null and not exists (select 1 from public.splits where id = new.split_id and new.user_id in (creditor, debtor)))
+  then raise exception 'Referência inválida';
+  end if;
+  return new;
+end $$;
+
+-- Fixos e regras também só podem usar entidades da própria pessoa
+create or replace function public.check_entity_owner() returns trigger
+language plpgsql security invoker as $$
+begin
+  if new.entity_id is not null and not exists (select 1 from public.entities where id = new.entity_id and user_id = new.user_id)
+  then raise exception 'Referência inválida';
+  end if;
+  return new;
+end $$;
+drop trigger if exists check_entity_owner on public.recurring;
+create trigger check_entity_owner before insert or update on public.recurring for each row execute function public.check_entity_owner();
+drop trigger if exists check_entity_owner on public.import_rules;
+create trigger check_entity_owner before insert or update on public.import_rules for each row execute function public.check_entity_owner();
+
+-- Conversão dos dados que já existiam (só faz alguma coisa da primeira vez):
+-- 1) cada nome usado nas regras de importação passa a ser uma entidade, com a categoria da regra
+insert into public.entities (user_id, name, category_id)
+select distinct on (r.user_id, lower(trim(r.name))) r.user_id, left(trim(r.name), 60), r.category_id
+from public.import_rules r
+where not r.ignore and trim(r.name) <> ''
+order by r.user_id, lower(trim(r.name)), r.created_at
+on conflict do nothing;
+-- 2) as regras ficam ligadas à entidade com o mesmo nome
+update public.import_rules r set entity_id = e.id
+from public.entities e
+where r.entity_id is null and not r.ignore and e.user_id = r.user_id and lower(e.name) = lower(trim(r.name));
+-- 3) os movimentos importados (cuja nota é o nome dado na importação) ficam ligados à entidade
+update public.transactions t set entity_id = e.id
+from public.entities e
+where t.entity_id is null and t.import_key is not null and e.user_id = t.user_id and lower(e.name) = lower(trim(t.note));
+
 -- ---------------------------------------------------------------------
 -- Sincronização em tempo real entre telemóvel e computador
 -- ---------------------------------------------------------------------
 do $$
 declare t text;
 begin
-  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits','import_rules'] loop
+  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits','import_rules','entities'] loop
     if not exists (select 1 from pg_publication_tables
                    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
       execute format('alter publication supabase_realtime add table public.%I', t);

@@ -19,6 +19,19 @@ gráficos mensais, pesquisa e filtros, exportação para CSV e **despesas partil
 
 Só quem registou uma despesa dividida a pode alterar ou apagar. A outra pessoa vê-a, mas não a muda.
 
+## Entidades
+
+Cada movimento pode ter uma **entidade**: onde compraste ou de quem recebeste (Continente, Pingo Doce, a tua
+entidade patronal…). É diferente da categoria: o Continente e o Pingo Doce podem ser ambos "Supermercado".
+
+- Ao registar um movimento, escreve a entidade. A aplicação sugere as que já existem e, se a entidade tiver uma
+  categoria habitual, escolhe-a sozinha. Maiúsculas e minúsculas não contam: "continente" é o mesmo que "Continente".
+- Na importação de extratos, o nome que dás a cada movimento é a entidade, e a regra fica ligada a ela.
+- A página **Entidades** mostra, por ano, quanto gastaste (ou recebeste) em cada uma, o número de movimentos e a
+  média. Podes filtrar por categoria, por exemplo só Supermercado para comparar Continente e Pingo Doce.
+- Tocando numa entidade, podes mudar o nome, a categoria habitual, **juntá-la a outra** (por exemplo
+  "Continente Bom Dia" com "Continente") ou apagá-la. Ao juntar, os movimentos, fixos e regras passam para a outra.
+
 ## Importar extratos do banco
 
 1. Exporta os movimentos do homebanking em **Excel** (sem abrir nem gravar o ficheiro antes).
@@ -89,6 +102,10 @@ Assim, os links dos emails de confirmação e de recuperação da palavra-passe 
 ---
 
 ## Atualizar a aplicação
+
+**Para a versão 10 (entidades):** volta a correr o `supabase/schema.sql` no SQL Editor do Supabase. Não apaga nada
+e converte os nomes que já deste nas regras de importação em entidades, ligando-lhes os movimentos já importados.
+No GitHub carrega `app.js`, `styles.css`, `sw.js`, `README.md` e `supabase/schema.sql`.
 
 **Para a versão 9 (importar extratos):** volta a correr o `supabase/schema.sql` no SQL Editor do Supabase
 (acrescenta as regras de importação e não apaga nada). No GitHub carrega os ficheiros novos e alterados:
