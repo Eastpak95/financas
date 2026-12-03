@@ -1,5 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+const VERSION = '9.1';
 import { TEMPLATES, detectTemplate, matchRule, suggestPattern, niceName, importKey, norm } from './bancos.js';
 
 /* =================== utilitários =================== */
@@ -260,6 +261,7 @@ function renderNav(){
   $('#navS').innerHTML = html; $('#navB').innerHTML = html;
   $('#whoName').textContent = S.name || 'As minhas contas';
   $('#whoEmail').textContent = S.email;
+  $('#appVer').textContent = 'Versão ' + VERSION;
 }
 const monthNav = () => `<div class="mon"><button data-act="mprev" aria-label="Mês anterior"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span>${esc(monthLabel(S.month))}</span><button data-act="mnext" aria-label="Mês seguinte"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>`;
 const dot = color => `<span class="dot" style="background:${esc(color)}"></span>`;
@@ -437,6 +439,7 @@ function vContas(m){
    <section class="card"><h2>Cópia de segurança</h2><p class="csub">Descarrega todos os movimentos num ficheiro que abre no Excel ou no Google Sheets.</p><button class="btn" data-act="export">Descarregar CSV</button></section>
    <section class="card"><h2>Perfil e telemóvel</h2><p class="csub">Sessão iniciada como ${esc(S.email)}.</p>
     <div class="fbtn" style="justify-content:flex-start;margin:0 0 10px"><button class="btn sm" data-act="profile">Mudar o nome</button><button class="btn sm" data-act="logout">Terminar sessão</button>${installEvt && !standalone ? '<button class="btn sm pri" data-act="install">Instalar aplicação</button>' : ''}</div>
+    <p class="note">Versão ${VERSION}.</p>
     ${standalone ? '<p class="note">Estás a usar a aplicação instalada.</p>' : '<p class="note">Para instalar no iPhone: no Safari, Partilhar e depois “Adicionar ao ecrã principal”. No Android: menu ⋮ do Chrome e “Instalar aplicação”.</p>'}</section>
   </div>`;
 }
@@ -550,7 +553,7 @@ function vImport(m){
     <section class="card narrow"><form id="impf">
      <label class="fl">Conta onde entram os movimentos<select name="acc">${accOpts(IMP?.accId || accs[0]?.id)}</select></label>
      <label class="fl">Ficheiro do banco<input type="file" name="file" accept=".xlsx,.xls,.csv" required style="padding:6px 10px"></label>
-     <p class="note" style="margin-top:0">Formatos que a aplicação já conhece: ${TEMPLATES.map(t => esc(t.name)).join(', ')}. Se o teu banco ainda não estiver na lista, a aplicação avisa.</p>
+     <p class="note" style="margin-top:0">Bancos que a aplicação já conhece: ${TEMPLATES.map(t => esc(t.name)).join(', ')}. Exporta os movimentos em Excel no homebanking. Se o teu banco ainda não estiver na lista, a aplicação avisa.</p>
      <div class="err" id="ferr"></div>
      <div class="fbtn"><button class="btn pri" ${S.rulesOk ? '' : 'disabled'}>Ler ficheiro</button></div>
     </form></section>`;

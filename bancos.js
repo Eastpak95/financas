@@ -47,10 +47,11 @@ const isEmptyRow = r => !Array.isArray(r) || r.every(c => c == null || String(c)
 
 export const TEMPLATES = [
   {
-    // Exportação Excel com cabeçalho "Moeda / Tipo / Data de / Data até" e colunas
-    // Data Lanc. | Data Valor | Descrição | Valor | Saldo (valor com sinal).
+    // ActivoBank — exportação Excel (movNNNN-AAAAMMDD-HHMMSS.xlsx) com cabeçalho
+    // "Moeda / Tipo / Data de / Data até" e colunas Data Lanc. | Data Valor | Descrição | Valor | Saldo.
+    // O id não muda: entra na chave que evita importar o mesmo movimento duas vezes.
     id: 'lanc-valor-saldo',
-    name: 'Extrato com Data Lanc., Valor e Saldo',
+    name: 'ActivoBank',
     detect: rows => findHeader(rows, ['Data Lanc.', 'Descrição', 'Valor', 'Saldo']) >= 0,
     parse(rows){
       const h = findHeader(rows, ['Data Lanc.', 'Descrição', 'Valor', 'Saldo']);
