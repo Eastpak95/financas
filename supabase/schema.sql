@@ -13,7 +13,7 @@ create table if not exists public.accounts (
   id          uuid primary key default gen_random_uuid(),
   user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
   name        text not null check (char_length(name) between 1 and 60),
-  kind        text not null default 'bank' check (kind in ('bank','cash','card','savings','meal')),
+  kind        text not null default 'bank',
   initial     bigint not null default 0,          -- saldo inicial, em cêntimos
   archived    boolean not null default false,
   created_at  timestamptz not null default now()
@@ -364,13 +364,55 @@ update public.transactions t set entity_id = e.id
 from public.entities e
 where t.entity_id is null and t.import_key is not null and e.user_id = t.user_id and lower(e.name) = lower(trim(t.note));
 
+-- =====================================================================
+-- INVESTIMENTOS (v11): contas de investimento e o seu valor ao longo do tempo
+-- =====================================================================
+-- Tipos de conta: 'invest' = investimentos e aforro (XTB, Certificados de Aforro…)
+alter table public.accounts drop constraint if exists accounts_kind_check;
+alter table public.accounts add constraint accounts_kind_check
+  check (kind in ('bank','cash','card','savings','meal','invest'));
+
+-- Valor global de uma conta numa data (normalmente o último dia do mês).
+-- O ganho é este valor menos o que lá foi posto até essa data (saldo inicial + reforços − levantamentos).
+create table if not exists public.valuations (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  account_id  uuid not null references public.accounts(id) on delete cascade,
+  date        date not null,
+  value       bigint not null,                 -- cêntimos
+  created_at  timestamptz not null default now(),
+  constraint valuations_one_per_day unique (account_id, date)
+);
+alter table public.valuations enable row level security;
+drop policy if exists "own rows" on public.valuations;
+create policy "own rows" on public.valuations for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid())
+              and exists (select 1 from public.accounts a where a.id = account_id and a.user_id = (select auth.uid())));
+
+-- Regras de importação podem transformar um movimento numa transferência para/de outra conta tua
+alter table public.import_rules add column if not exists transfer_account_id uuid references public.accounts(id) on delete set null;
+
+create or replace function public.check_entity_owner() returns trigger
+language plpgsql security invoker as $$
+begin
+  if (new.entity_id is not null and not exists (select 1 from public.entities where id = new.entity_id and user_id = new.user_id))
+  then raise exception 'Referência inválida';
+  end if;
+  if tg_table_name = 'import_rules' and new.transfer_account_id is not null
+     and not exists (select 1 from public.accounts where id = new.transfer_account_id and user_id = new.user_id)
+  then raise exception 'Referência inválida';
+  end if;
+  return new;
+end $$;
+
 -- ---------------------------------------------------------------------
 -- Sincronização em tempo real entre telemóvel e computador
 -- ---------------------------------------------------------------------
 do $$
 declare t text;
 begin
-  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits','import_rules','entities'] loop
+  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits','import_rules','entities','valuations'] loop
     if not exists (select 1 from pg_publication_tables
                    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
       execute format('alter publication supabase_realtime add table public.%I', t);

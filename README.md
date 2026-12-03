@@ -32,6 +32,21 @@ entidade patronal…). É diferente da categoria: o Continente e o Pingo Doce po
 - Tocando numa entidade, podes mudar o nome, a categoria habitual, **juntá-la a outra** (por exemplo
   "Continente Bom Dia" com "Continente") ou apagá-la. Ao juntar, os movimentos, fixos e regras passam para a outra.
 
+## Investimentos e aforro
+
+1. Cria uma conta do tipo **Investimento** para cada sítio onde tens dinheiro investido (XTB, Certificados de
+   Aforro…). No **saldo inicial** põe o dinheiro que lá puseste até hoje (não o valor atual).
+2. Os **reforços** registam-se como **transferências** da conta do banco para a conta de investimento (botão
+   **Reforçar**), e os levantamentos como transferências no sentido contrário. Não contam como despesa.
+   Na importação de extratos, escolhe "Para XTB" (ou "De XTB") em vez de uma categoria: fica numa regra e,
+   da próxima vez, os reforços já vêm reconhecidos.
+3. No fim de cada mês, **regista o valor** global da conta (o que a plataforma mostra). A aplicação calcula:
+   - **Capital investido** nessa data (saldo inicial + reforços − levantamentos);
+   - **Ganho ou perda** = valor − capital investido, em euros e em %;
+   - **Variação do mês** = diferença entre dois valores seguidos, já sem os reforços feitos entretanto.
+4. No Resumo, o saldo total usa o valor dos investimentos (o último valor registado mais os reforços feitos
+   depois). Quando falta o valor do fim do mês passado, aparece um aviso.
+
 ## Importar extratos do banco
 
 1. Exporta os movimentos do homebanking em **Excel** (sem abrir nem gravar o ficheiro antes).
@@ -102,6 +117,9 @@ Assim, os links dos emails de confirmação e de recuperação da palavra-passe 
 ---
 
 ## Atualizar a aplicação
+
+**Para a versão 11 (investimentos):** volta a correr o `supabase/schema.sql` no SQL Editor do Supabase (não
+apaga nada). No GitHub carrega `app.js`, `styles.css`, `sw.js`, `README.md` e `supabase/schema.sql`.
 
 **Para a versão 10 (entidades):** volta a correr o `supabase/schema.sql` no SQL Editor do Supabase. Não apaga nada
 e converte os nomes que já deste nas regras de importação em entidades, ligando-lhes os movimentos já importados.

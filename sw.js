@@ -1,7 +1,7 @@
 // Service worker: guarda o "esqueleto" da aplicação para abrir depressa e
 // funcionar como app instalada. Os dados vêm sempre do Supabase (rede).
 // Ao alterar ficheiros da app, sobe a versão abaixo para forçar a atualização.
-const VERSION = 'financas-v10';
+const VERSION = 'financas-v11';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './bancos.js', './config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
