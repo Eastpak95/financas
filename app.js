@@ -1,6 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-const VERSION = '11';
+const VERSION = '12';
 import { TEMPLATES, detectTemplate, matchRule, suggestPattern, niceName, importKey, norm } from './bancos.js';
 
 /* =================== utilitários =================== */
@@ -71,6 +71,7 @@ const P = {
   repeat:'M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5',
   list:'M4 6h16M4 12h16M4 18h10',
   trend:'M3 17l6-6 4 4 8-8M15 7h6v6',
+  chart:'M4 20V10M10 20V4M16 20v-7M22 20H2',
   tag:'M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01',
   users:'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2.5 21a6.5 6.5 0 0 1 13 0M16 3.6a4 4 0 0 1 0 7.3M21.5 21a6.5 6.5 0 0 0-4-6'
 };
@@ -90,8 +91,8 @@ const DEFAULT_CATS = [
 ];
 const KINDS = {bank:'Conta bancária', cash:'Dinheiro', card:'Cartão de crédito', savings:'Poupança', meal:'Cartão refeição', invest:'Investimento (XTB, aforro…)'};
 const FREQ = {monthly:'Todos os meses', weekly:'Todas as semanas', yearly:'Todos os anos'};
-const ROUTES = [['inicio','Início','home'],['movimentos','Movimentos','list'],['entidades','Entidades','tag'],['investimentos','Investimentos','trend'],['partilhado','Partilhado','users'],['recorrentes','Fixos','repeat'],['contas','Contas','card']];
-const MOBILE_NAV = ['inicio','movimentos','partilhado','recorrentes','contas'];
+const ROUTES = [['inicio','Início','home'],['movimentos','Movimentos','list'],['estatisticas','Estatísticas','chart'],['entidades','Entidades','tag'],['investimentos','Investimentos','trend'],['partilhado','Partilhado','users'],['recorrentes','Fixos','repeat'],['contas','Contas','card']];
+const MOBILE_NAV = ['inicio','movimentos','estatisticas','partilhado'];
 const T = {accounts:'accounts', categories:'categories', recurring:'recurring', txs:'transactions'};
 const TS = {splits:'splits', conns:'connections'};
 const TT = {...T, ...TS, rules:'import_rules', ents:'entities', vals:'valuations'};
@@ -300,7 +301,9 @@ function renderNav(){
   const badges = {recorrentes: ready ? pending().length : 0, partilhado: ready ? incoming().length : 0};
   const link = ([k, l, ic]) => `<a class="nl" href="#${k}" ${k === r ? 'aria-current="page"' : ''}>${svg(ic)}<span>${l}</span>${badges[k] ? `<span class="badge" aria-label="${badges[k]} por ver">${badges[k]}</span>` : ''}</a>`;
   $('#navS').innerHTML = ROUTES.map(link).join('');
-  $('#navB').innerHTML = ROUTES.filter(x => MOBILE_NAV.includes(x[0])).map(link).join('');
+  const moreBadge = ROUTES.filter(x => !MOBILE_NAV.includes(x[0])).reduce((s, x) => s + (badges[x[0]] || 0), 0);
+  $('#navB').innerHTML = ROUTES.filter(x => MOBILE_NAV.includes(x[0])).map(link).join('')
+    + `<button class="nl" data-act="more" ${MOBILE_NAV.includes(r) ? '' : 'aria-current="page"'}><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width:3"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span>Mais</span>${moreBadge ? `<span class="badge">${moreBadge}</span>` : ''}</button>`;
   $('#whoName').textContent = S.name || 'As minhas contas';
   $('#whoEmail').textContent = S.email;
   $('#appVer').textContent = 'Versão ' + VERSION;
@@ -336,11 +339,12 @@ function render(){
   renderNav();
   const m = $('#main');
   if (chartRO) { chartRO.disconnect(); chartRO = null; }
+  while (ros.length) ros.pop().disconnect();
   if (S.state === 'loading') { m.innerHTML = `<div class="status">A carregar os teus dados…</div>`; return; }
   if (S.state === 'error') { m.innerHTML = `<div class="status"><p>Não foi possível carregar os dados.</p><button class="btn pri" data-act="reload">Tentar de novo</button></div>`; return; }
   $('#fab').hidden = route() === 'importar';
   if (!accList(true).length) return renderWelcome(m);
-  ({inicio:vInicio, movimentos:vMov, entidades:vEnts, investimentos:vInv, partilhado:vPart, contas:vContas, recorrentes:vRec, importar:vImport})[route()](m);
+  ({inicio:vInicio, movimentos:vMov, estatisticas:vStats, entidades:vEnts, investimentos:vInv, partilhado:vPart, contas:vContas, recorrentes:vRec, importar:vImport})[route()](m);
 }
 
 function renderWelcome(m){
@@ -389,6 +393,7 @@ function vInicio(m){
   const fr = friends();
   const byEnt = {};
   for (const t of Object.values(S.txs)) if (t.type === 'expense' && t.entity_id && S.ents[t.entity_id] && monthKey(t.date) === S.month) byEnt[t.entity_id] = (byEnt[t.entity_id] || 0) + myShare(t);
+  const todoN = todoCount();
   const topEnts = Object.entries(byEnt).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
   m.innerHTML = `
   <div class="top"><div><h1>Resumo</h1><p class="sub">${S.name ? `Olá, ${esc(firstName())}. ` : ''}Como está o dinheiro em ${esc(monthName(S.month))}.</p></div>${monthNav()}</div>
@@ -414,6 +419,7 @@ function vInicio(m){
    <section class="card"><div class="hd"><div><h2>Movimentos recentes</h2><p class="csub">Os últimos registos, de todas as contas</p></div><a class="link" href="#movimentos">Ver todos</a></div>
     ${recent.length ? `<div class="rows">${recent.map(t => txRow(t, true)).join('')}</div>` : `<div class="empty">Ainda não há movimentos. Usa “Novo movimento” para registar o primeiro.</div>`}</section>
    <div style="display:grid;gap:12px;align-content:start">
+    ${todoN ? `<section class="card todo-card"><div class="hd"><div><h2>Por classificar</h2><p class="csub">${todoN} ${todoN === 1 ? 'movimento sem' : 'movimentos sem'} categoria ou entidade. Classificá-los melhora as estatísticas.</p></div><a class="btn sm" href="#movimentos" data-act="gotodo">Classificar</a></div></section>` : ''}
     ${topEnts.length ? `<section class="card"><div class="hd"><div><h2>Onde gastaste mais</h2><p class="csub">Entidades com mais despesa em ${esc(monthName(S.month))}</p></div><a class="link" href="#entidades">Ver o ano</a></div>
      <div class="rows">${topEnts.map(([eid, v]) => `<button class="r" data-act="editent" data-id="${esc(eid)}"><span class="t"><strong>${esc(entName(eid))}</strong></span><span class="amt">${esc(fmt(v))}</span></button>`).join('')}</div></section>` : ''}
     <section class="card"><div class="hd"><div><h2>Contas</h2><p class="csub">Saldo atual de cada conta</p></div><a class="link" href="#contas">Gerir</a></div>${accTable(accs, bal)}</section>
@@ -442,21 +448,68 @@ function vInicio(m){
   chartRO = new ResizeObserver(draw); chartRO.observe(s);
 }
 
+// O que falta classificar num movimento (transferências e acertos não precisam de categoria).
+function missingOf(t){
+  if (t.virtual || t.type === 'transfer' || /^settle/.test(t.type)) return [];
+  const m = [];
+  if (!t.category_id) m.push('categoria');
+  if (S.entsOk && !t.entity_id) m.push('entidade');
+  return m;
+}
+const missLabel = m => m.length === 2 ? 'Falta categoria e entidade' : `Falta ${m[0]}`;
+const todoCount = () => Object.values(S.txs).filter(t => missingOf(t).length).length;
+const movSpan = () => S.f.span || 'month';
+const movNav = () => {
+  const sp = movSpan();
+  if (sp === 'all') return '';
+  const label = sp === 'year' ? S.month.slice(0, 4) : monthLabel(S.month);
+  return `<div class="mon"><button data-act="mprev" aria-label="Anterior"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span>${esc(label)}</span><button data-act="mnext" aria-label="Seguinte"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>`;
+};
+S.sel = new Set();
+
 function vMov(m){
   if (!$('#movShell')) {
-    m.innerHTML = `<div id="movShell"><div class="top"><div><h1>Movimentos</h1><p class="sub">Tudo o que entrou e saiu, dia a dia.</p></div><div class="fbtn" style="margin:0"><a class="btn" href="#importar">Importar extrato</a><a class="btn only-m" href="#entidades">Por entidade</a><div id="movMon"></div></div></div>
-    <div class="filters"><input id="fq" type="search" placeholder="Procurar por entidade, nota ou categoria" aria-label="Procurar">
-    <select id="ftype" aria-label="Tipo"><option value="">Todos os tipos</option><option value="expense">Despesas</option><option value="income">Receitas</option><option value="transfer">Transferências e acertos</option></select>
-    <select id="facc" aria-label="Conta"></select><select id="fcat" aria-label="Categoria"></select><select id="fent" aria-label="Entidade"></select></div>
-    <div class="sum" id="msum"></div><div id="mlist"></div></div>`;
-    $('#fq').value = S.f.q; $('#ftype').value = S.f.type;
+    m.innerHTML = `<div id="movShell"><div class="top"><div><h1>Movimentos</h1><p class="sub">Tudo o que entrou e saiu. Os que estão por classificar aparecem assinalados.</p></div><div class="fbtn" style="margin:0"><a class="btn" href="#importar">Importar extrato</a><div id="movMon"></div></div></div>
+    <div class="filters">
+     <input id="fq" type="search" placeholder="Procurar por entidade, nota, categoria ou texto do banco" aria-label="Procurar">
+     <button class="btn only-sm" data-act="togglef" id="ftog">Filtros</button>
+     <div class="moref" id="moref">
+     <select id="fspan" aria-label="Período"><option value="month">Por mês</option><option value="year">Por ano</option><option value="all">Tudo</option></select>
+     <select id="ftype" aria-label="Tipo"><option value="">Todos os tipos</option><option value="expense">Despesas</option><option value="income">Receitas</option><option value="transfer">Transferências e acertos</option></select>
+     <select id="fst" aria-label="Estado"><option value="">Classificados e por classificar</option><option value="todo">Só por classificar</option><option value="ok">Só classificados</option></select>
+     <select id="facc" aria-label="Conta"></select><select id="fcat" aria-label="Categoria"></select><select id="fent" aria-label="Entidade"></select>
+     <input id="fmin" inputmode="decimal" placeholder="Valor mínimo (€)" aria-label="Valor mínimo" style="flex:0 1 150px">
+     </div>
+    </div>
+    <div class="sum" id="msum"></div><div id="mbulk"></div><div id="mlist"></div></div>`;
+    $('#fq').value = S.f.q; $('#ftype').value = S.f.type; $('#fspan').value = movSpan(); $('#fst').value = S.f.st || ''; $('#fmin').value = S.f.min || '';
     $('#fq').addEventListener('input', e => { S.f.q = e.target.value; fillMov(); });
-    for (const [id, k] of [['ftype','type'],['facc','acc'],['fcat','cat'],['fent','ent']]) $('#' + id).addEventListener('change', e => { S.f[k] = e.target.value; fillMov(); });
+    $('#fmin').addEventListener('input', e => { S.f.min = e.target.value; fillMov(); });
+    for (const [id, k] of [['ftype','type'],['facc','acc'],['fcat','cat'],['fent','ent'],['fspan','span'],['fst','st']]) $('#' + id).addEventListener('change', e => { S.f[k] = e.target.value; S.sel.clear(); fillMov(); });
   }
   fillMov();
 }
+
+function movList(){
+  const qs = S.f.q.trim().toLowerCase(), sp = movSpan(), min = parseAmount(S.f.min);
+  const list = allRows().filter(t => (sp === 'all' || (sp === 'year' ? t.date.slice(0, 4) === S.month.slice(0, 4) : monthKey(t.date) === S.month))
+    && (!S.f.type || t.type === S.f.type || (S.f.type === 'transfer' && /^settle/.test(t.type)))
+    && (!S.f.acc || (!t.virtual && (t.account_id === S.f.acc || t.to_account_id === S.f.acc)))
+    && (!S.f.cat || t.category_id === S.f.cat)
+    && (!S.f.ent || t.entity_id === S.f.ent)
+    && (!S.f.st || (S.f.st === 'todo') === (missingOf(t).length > 0))
+    && (!(min > 0) || t.amount >= min)
+    && (!qs || (t.note || '').toLowerCase().includes(qs) || catOf(t.category_id).name.toLowerCase().includes(qs) || entName(t.entity_id).toLowerCase().includes(qs) || (t.bank_desc || '').toLowerCase().includes(qs)));
+  const dir = S.f.dir === 'asc' ? 1 : -1;
+  if (S.f.sort === 'amount') list.sort((a, b) => (a.amount - b.amount) * dir);
+  else if (S.f.dir === 'asc') list.reverse();
+  return list;
+}
+
 function fillMov(){
-  $('#movMon').innerHTML = monthNav();
+  $('#movMon').innerHTML = movNav();
+  const nf = ['type','acc','cat','ent','st','min'].filter(k => S.f[k]).length + (movSpan() !== 'month' ? 1 : 0);
+  $('#ftog').textContent = nf ? `Filtros (${nf})` : 'Filtros';
   $('#facc').innerHTML = `<option value="">Todas as contas</option>` + accList(true).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
   $('#facc').value = S.f.acc;
   $('#fcat').innerHTML = `<option value="">Todas as categorias</option>` + catList().map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('') + (owedShares().length ? `<option value="__shared">${SHARED_CAT.name}</option>` : '');
@@ -464,23 +517,82 @@ function fillMov(){
   const fe = $('#fent'); fe.hidden = !S.entsOk || !entList().length;
   fe.innerHTML = `<option value="">Todas as entidades</option>` + entList().map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
   fe.value = S.f.ent || '';
-  const qs = S.f.q.trim().toLowerCase();
-  const list = allRows().filter(t => monthKey(t.date) === S.month
-    && (!S.f.type || t.type === S.f.type || (S.f.type === 'transfer' && /^settle/.test(t.type)))
-    && (!S.f.acc || (!t.virtual && (t.account_id === S.f.acc || t.to_account_id === S.f.acc)))
-    && (!S.f.cat || t.category_id === S.f.cat)
-    && (!S.f.ent || t.entity_id === S.f.ent)
-    && (!qs || (t.note || '').toLowerCase().includes(qs) || catOf(t.category_id).name.toLowerCase().includes(qs) || entName(t.entity_id).toLowerCase().includes(qs) || (t.bank_desc || '').toLowerCase().includes(qs)));
-  let inc = 0, exp = 0; for (const t of list) { if (t.type === 'income') inc += t.amount; else if (t.type === 'expense') exp += t.virtual ? t.amount : myShare(t); }
-  $('#msum').innerHTML = `<span>${list.length} ${list.length === 1 ? 'movimento' : 'movimentos'}</span><span>Entrou <b class="num">${esc(fmt(inc))}</b></span><span>Saiu <b class="num">${esc(fmt(exp))}</b></span>`;
-  if (!list.length) { $('#mlist').innerHTML = `<div class="card empty" style="margin-top:12px;padding:14px 16px">Nada encontrado em ${esc(monthName(S.month))}.</div>`; return; }
-  const groups = [];
-  for (const t of list) { const g = groups[groups.length - 1]; if (g && g.d === t.date) g.items.push(t); else groups.push({d:t.date, items:[t]}); }
-  $('#mlist').innerHTML = groups.map(g => {
-    const net = g.items.reduce((s, t) => s + (t.type === 'income' ? t.amount : t.type === 'expense' ? -(t.virtual ? t.amount : myShare(t)) : 0), 0);
-    return `<div class="day"><span>${esc(dayLabel(g.d))}</span><span class="num">${net ? (net > 0 ? '+' : '') + esc(fmt(net)) : ''}</span></div><div class="card rows" style="padding:2px 16px">${g.items.map(t => txRow(t)).join('')}</div>`;
-  }).join('');
+  const list = movList(), sp = movSpan();
+  let inc = 0, exp = 0, todo = 0;
+  for (const t of list) { if (t.type === 'income') inc += t.amount; else if (t.type === 'expense') exp += t.virtual ? t.amount : myShare(t); if (missingOf(t).length) todo++; }
+  const where = sp === 'all' ? '' : sp === 'year' ? ` em ${S.month.slice(0, 4)}` : ` em ${monthName(S.month)}`;
+  $('#msum').innerHTML = `<span>${list.length} ${list.length === 1 ? 'movimento' : 'movimentos'}${esc(where)}</span><span>Entrou <b class="num">${esc(fmt(inc))}</b></span><span>Saiu <b class="num">${esc(fmt(exp))}</b></span>${todo && S.f.st !== 'todo' ? `<button class="link warnlink" data-act="showtodo">${todo} por classificar</button>` : ''}`;
+  for (const id of [...S.sel]) if (!S.txs[id]) S.sel.delete(id);
+  renderBulk();
+  if (!list.length) { $('#mlist').innerHTML = `<div class="card empty" style="margin-top:12px;padding:14px 16px">Nada encontrado${esc(where)}${S.f.st === 'todo' ? ': está tudo classificado' : ''}.</div>`; return; }
+  const arrow = k => S.f.sort === k || (!S.f.sort && k === 'date') ? (S.f.dir === 'asc' ? ' ↑' : ' ↓') : '';
+  const shown = list.slice(0, 500);
+  $('#mlist').innerHTML = `<div class="card tcard"><table class="txt"><thead><tr><th class="ck"><input type="checkbox" id="selAll" aria-label="Selecionar todos" ${shown.filter(t => !t.virtual).every(t => S.sel.has(t.id)) ? 'checked' : ''}></th><th><button class="th" data-act="sort" data-k="date">Data${arrow('date')}</button></th><th>Descrição</th><th class="hide-m">Categoria</th><th class="hide-m">Conta</th><th class="n"><button class="th" data-act="sort" data-k="amount">Valor${arrow('amount')}</button></th></tr></thead>
+   <tbody>${shown.map(txTr).join('')}</tbody></table></div>${list.length > 500 ? `<p class="note">A mostrar os primeiros 500 de ${list.length}. Usa os filtros para ver os restantes.</p>` : ''}`;
 }
+
+function txTr(t){
+  const miss = missingOf(t);
+  const sign = t.type === 'income' || t.type === 'settle_in' ? '+' : t.type === 'transfer' ? '' : '−';
+  const cls = t.type === 'income' ? 'in' : (t.type === 'transfer' || /^settle/.test(t.type)) ? 'tf' : '';
+  let title, sub, cat, acc;
+  if (t.virtual) {
+    const s = t.split; title = s.description || s.category_name || 'Despesa partilhada'; sub = `A tua parte, pago por ${personFirst(s.creditor)}`; cat = s.category_name || SHARED_CAT.name; acc = '—';
+  } else {
+    const c = catOf(t.category_id), en = entName(t.entity_id), sp = splitOfTx(t), split = sp && sp.kind === 'expense' && sp.creditor === uid;
+    title = en || t.note || (t.type === 'transfer' ? 'Transferência' : /^settle/.test(t.type) ? 'Acerto de contas' : (t.bank_desc || (t.category_id ? c.name : 'Sem descrição')));
+    sub = [en && t.note && t.note.toLowerCase() !== en.toLowerCase() ? t.note : '', split ? `dividido com ${personFirst(sp.debtor)}, a tua parte é ${fmt(myShare(t))}` : '', !en && !t.note ? '' : (t.bank_desc && t.bank_desc !== title ? t.bank_desc : '')].filter(Boolean).join(' · ').replace(/ · /g, ', ');
+    cat = t.type === 'transfer' ? '' : /^settle/.test(t.type) ? 'Acerto' : t.category_id ? c.name : '';
+    acc = t.type === 'transfer' ? `${accName(t.account_id)} → ${accName(t.to_account_id)}` : accName(t.account_id);
+  }
+  const color = t.virtual ? (t.split.category_color || SHARED_CAT.color) : t.category_id ? catOf(t.category_id).color : '#D0D3D8';
+  return `<tr class="${miss.length ? 'todo' : ''}" data-act="${t.virtual ? 'splitrow' : 'edittx'}" data-id="${esc(t.virtual ? t.split.id : t.id)}" tabindex="0">
+   <td class="ck">${t.virtual ? '' : `<input type="checkbox" data-sel="${esc(t.id)}" aria-label="Selecionar" ${S.sel.has(t.id) ? 'checked' : ''}>`}</td>
+   <td class="dt num">${esc(shortDate(t.date))}${movSpan() !== 'month' ? ` <span class="lbl">${t.date.slice(2, 4)}</span>` : ''}</td>
+   <td class="ds"><div><strong>${esc(title)}</strong>${miss.length ? ` <span class="flag">${esc(missLabel(miss))}</span>` : ''}</div>${sub ? `<div class="lbl sm1">${esc(sub)}</div>` : ''}<div class="mmeta lbl">${esc([shortDate(t.date), cat, acc !== '—' ? acc : ''].filter(Boolean).join(', '))}</div></td>
+   <td class="hide-m">${cat ? `${dot(color)} ${esc(cat)}` : t.type === 'transfer' ? '<span class="lbl">Transferência</span>' : '<span class="lbl">—</span>'}</td>
+   <td class="hide-m lbl">${esc(acc)}</td>
+   <td class="n amt ${cls}">${sign}${esc(fmt(t.amount))}</td></tr>`;
+}
+
+function renderBulk(){
+  const box = $('#mbulk'); if (!box) return;
+  const n = S.sel.size;
+  if (!n) { box.innerHTML = ''; return; }
+  const catOptsAll = ['expense','income'].map(tp => `<optgroup label="${tp === 'expense' ? 'Despesas' : 'Receitas'}">${catList(tp).map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+  box.innerHTML = `<div class="bulk"><b>${n} ${n === 1 ? 'selecionado' : 'selecionados'}</b>
+   <select id="bkCat" aria-label="Categoria a aplicar"><option value="">Categoria (manter)</option>${catOptsAll}</select>
+   ${S.entsOk ? `<input id="bkEnt" list="entDL" maxlength="60" placeholder="Entidade (manter)" aria-label="Entidade a aplicar" autocomplete="off">${entDatalist()}` : ''}
+   <button class="btn sm pri" data-act="bulkapply">Aplicar</button><button class="btn sm" data-act="bulkclear">Limpar seleção</button></div>`;
+}
+
+async function bulkApply(btn){
+  const ids = [...S.sel].filter(id => S.txs[id]), cat = $('#bkCat').value, en = ($('#bkEnt')?.value || '').trim();
+  if (!cat && !en) { toast('Escolhe uma categoria ou escreve uma entidade.'); return; }
+  btn.disabled = true;
+  try {
+    const entId = en ? await ensureEntity(en, cat || null) : null;
+    const ct = cat ? S.categories[cat].type : null;
+    const withCat = cat ? ids.filter(id => S.txs[id].type === ct) : [];
+    const rest = ids.filter(id => !withCat.includes(id));
+    const run = async (list, patch) => {
+      for (let k = 0; k < list.length; k += 100) {
+        const part = list.slice(k, k + 100);
+        const {error} = await sb.from('transactions').update(patch).in('id', part); if (error) throw error;
+        for (const id of part) Object.assign(S.txs[id], patch);
+      }
+    };
+    if (withCat.length) await run(withCat, {category_id:cat, ...(entId ? {entity_id:entId} : {})});
+    if (entId && rest.length) await run(rest, {entity_id:entId});
+    const skipped = cat ? rest.length : 0;
+    S.sel.clear(); render();
+    toast(`${ids.length - (entId ? 0 : skipped)} ${ids.length === 1 ? 'movimento atualizado' : 'movimentos atualizados'}${skipped ? `. A categoria não se aplicou a ${skipped} (${ct === 'expense' ? 'não são despesas' : 'não são receitas'})` : ''}`);
+  } catch (e) { btn.disabled = false; toast(errMsg(e)); }
+}
+document.addEventListener('change', e => {
+  if (e.target.matches('input[data-sel]')) { const id = e.target.dataset.sel; e.target.checked ? S.sel.add(id) : S.sel.delete(id); renderBulk(); const all = $('#selAll'); if (all) all.checked = [...document.querySelectorAll('input[data-sel]')].every(x => x.checked); }
+  if (e.target.id === 'selAll') { document.querySelectorAll('input[data-sel]').forEach(x => { x.checked = e.target.checked; e.target.checked ? S.sel.add(x.dataset.sel) : S.sel.delete(x.dataset.sel); }); renderBulk(); }
+});
 
 function vContas(m){
   const bal = balances(), all = accList(true);
@@ -513,7 +625,7 @@ function vRec(m){
 function vPart(m){
   const fr = friends(), inc = incoming(), out = outgoing();
   const pf = S.f.person && fr.includes(S.f.person) ? S.f.person : '';
-  const hist = splitList(pf);
+  const hist = splitList(pf).filter(s => !S.f.pkind || s.kind === S.f.pkind);
   m.innerHTML = `<div class="top"><div><h1>Partilhado</h1><p class="sub">Despesas divididas com outras pessoas e quem deve a quem.</p></div>${S.shareOk ? `<button class="btn pri" data-act="addperson">${svg('plus')}Adicionar pessoa</button>` : ''}</div>
   ${!S.shareOk ? `<section class="card"><h2>Falta atualizar a base de dados</h2><p class="csub">Para usar a partilha, corre outra vez o ficheiro supabase/schema.sql no SQL Editor do Supabase. Não apaga nada do que já tens.</p></section>` : `
   ${inc.length ? `<section class="card" style="margin-bottom:12px"><h2>Pedidos para partilhar <span class="badge">${inc.length}</span></h2><p class="csub">Estas pessoas querem dividir despesas contigo.</p>
@@ -525,9 +637,11 @@ function vPart(m){
     <div class="fbtn" style="justify-content:flex-start;margin-top:10px">${b ? `<button class="btn sm pri" data-act="settle" data-id="${esc(p)}">Acertar contas</button>` : `<button class="btn sm dng" data-act="unlink" data-id="${esc(p)}">Deixar de partilhar</button>`}</div></div>`; }).join('')}</div>` : ''}
   ${out.length ? `<section class="card" style="margin-top:12px"><h2>À espera de resposta</h2><div class="rows">${out.map(c => `<div class="r"><span class="t"><strong>${esc(personName(c.addressee))}</strong><span>${esc(S.people[c.addressee]?.email || '')}</span></span><button class="btn sm" data-act="decline" data-id="${esc(c.id)}">Cancelar pedido</button></div>`).join('')}</div></section>` : ''}
   ${fr.length ? `<section class="card" style="margin-top:12px"><div class="hd"><div><h2>Histórico</h2><p class="csub">A verde, o que ficam a dever-te. A vermelho, o que ficas a dever.</p></div>
-    ${fr.length > 1 ? `<select class="pick" data-act-change="person" aria-label="Pessoa"><option value="">Todas as pessoas</option>${fr.map(p => `<option value="${esc(p)}" ${p === pf ? 'selected' : ''}>${esc(personName(p))}</option>`).join('')}</select>` : ''}</div>
-    ${hist.length ? `<div class="rows">${hist.map(sharedRow).join('')}</div>` : `<div class="empty">Ainda não há despesas divididas. Ao registar uma despesa, escolhe “Dividir com”.</div>`}</section>` : ''}`}`;
+    <span class="fbtn" style="margin:0"><select class="pick" data-act-change="pkind" aria-label="Tipo"><option value="">Despesas e acertos</option><option value="expense" ${S.f.pkind === 'expense' ? 'selected' : ''}>Só despesas divididas</option><option value="settlement" ${S.f.pkind === 'settlement' ? 'selected' : ''}>Só acertos</option></select>
+    ${fr.length > 1 ? `<select class="pick" data-act-change="person" aria-label="Pessoa"><option value="">Todas as pessoas</option>${fr.map(p => `<option value="${esc(p)}" ${p === pf ? 'selected' : ''}>${esc(personName(p))}</option>`).join('')}</select>` : ''}</span></div>
+    ${hist.length ? `<div class="rows">${hist.map(sharedRow).join('')}</div>` : `<div class="empty">${S.f.pkind ? 'Nada com este filtro.' : 'Ainda não há despesas divididas. Ao registar uma despesa, escolhe “Dividir com”.'}</div>`}</section>` : ''}`}`;
   m.querySelector('[data-act-change=person]')?.addEventListener('change', e => { S.f.person = e.target.value; render(); });
+  m.querySelector('[data-act-change=pkind]')?.addEventListener('change', e => { S.f.pkind = e.target.value; render(); });
 }
 function sharedRow(s){
   const other = s.creditor === uid ? s.debtor : s.creditor, nm = personFirst(other), mine = s.creditor === uid;
@@ -542,6 +656,160 @@ function sharedRow(s){
     amt = fmt(s.amount); cls = 'tf';
   }
   return `<button class="r" data-act="splitrow" data-id="${esc(s.id)}">${dot(s.kind === 'expense' ? (s.category_color || SHARED_CAT.color) : '#B8BDC4')}<span class="t"><strong>${esc(title)}</strong><span>${esc(sub)}</span></span><span class="meta">${esc(shortDate(s.date))}</span><span class="amt ${cls}">${esc(amt)}</span></button>`;
+}
+
+/* =================== estatísticas =================== */
+const ros = []; // observadores dos gráficos desta página
+const observe = (el, draw) => { const ro = new ResizeObserver(draw); ro.observe(el); ros.push(ro); };
+const EUR0 = new Intl.NumberFormat('pt-PT', {maximumFractionDigits:0});
+const fmt0 = c => EUR0.format(Math.round((c || 0) / 100));
+const PERIODS = [['mes','Este mês'],['mespassado','Mês passado'],['3m','Últimos 3 meses'],['6m','Últimos 6 meses'],['12m','Últimos 12 meses'],['ano','Este ano'],['anopassado','Ano passado'],['custom','Escolher datas']];
+S.st = {p:'12m', from:'', to:'', acc:''};
+
+function statRange(){
+  const now = new Date(), y = now.getFullYear(), mk = monthKey(today()), end = d => iso(new Date(+d.slice(0, 4), +d.slice(5, 7), 0));
+  const back = n => ({from: shiftMonth(mk, -(n - 1)) + '-01', to: today()});
+  const p = S.st.p;
+  if (p === 'mes') return {from: mk + '-01', to: today()};
+  if (p === 'mespassado') { const pm = shiftMonth(mk, -1); return {from: pm + '-01', to: end(pm)}; }
+  if (p === '3m') return back(3);
+  if (p === '6m') return back(6);
+  if (p === 'ano') return {from: `${y}-01-01`, to: today()};
+  if (p === 'anopassado') return {from: `${y - 1}-01-01`, to: `${y - 1}-12-31`};
+  if (p === 'custom' && S.st.from && S.st.to && S.st.from <= S.st.to) return {from: S.st.from, to: S.st.to};
+  return back(12);
+}
+const monthsIn = (from, to) => { const out = []; for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = shiftMonth(m, 1)) out.push(m); return out; };
+// Período anterior com o mesmo número de meses (para comparar)
+const prevRange = (from, to) => { const n = monthsIn(from, to).length, f = shiftMonth(from.slice(0, 7), -n); return {from: f + '-01', to: iso(new Date(+shiftMonth(to.slice(0, 7), -n).slice(0, 4), +shiftMonth(to.slice(0, 7), -n).slice(5, 7), 0))}; };
+
+// Receitas e despesas do período (só a minha parte nas divididas; com as minhas partes de despesas de outros).
+function flows(from, to, acc){
+  const out = [];
+  for (const t of Object.values(S.txs)) {
+    if (t.date < from || t.date > to || (t.type !== 'expense' && t.type !== 'income')) continue;
+    if (acc && t.account_id !== acc) continue;
+    const v = t.type === 'expense' ? myShare(t) : t.amount; if (!v) continue;
+    out.push({t, date:t.date, type:t.type, v, cat:t.category_id || '', ent:t.entity_id || '', fixed:!!t.recurring_id});
+  }
+  if (!acc) for (const s of owedShares()) if (s.date >= from && s.date <= to) out.push({t:{virtual:true, split:s, id:'s-' + s.id}, date:s.date, type:'expense', v:s.amount, cat:'__shared', ent:'', fixed:false});
+  return out;
+}
+// Património num dia: contas normais pelo saldo; investimentos pelo último valor registado + movimentos depois dele.
+function worthAt(d, acc){
+  let w = 0;
+  for (const a of Object.values(S.accounts)) {
+    if (acc && a.id !== acc) continue;
+    if (isInv(a)) { const l = valsOf(a.id).filter(v => v.date <= d).pop(); w += l ? l.value + (contribAt(a.id, d) - contribAt(a.id, l.date)) : contribAt(a.id, d); }
+    else w += contribAt(a.id, d);
+  }
+  return w;
+}
+
+function vStats(m){
+  const {from, to} = statRange(), acc = S.st.acc, months = monthsIn(from, to), pr = prevRange(from, to);
+  const F = flows(from, to, acc), P = flows(pr.from, pr.to, acc);
+  const sum = (arr, ty) => arr.filter(x => x.type === ty).reduce((s, x) => s + x.v, 0);
+  const inc = sum(F, 'income'), exp = sum(F, 'expense'), pinc = sum(P, 'income'), pexp = sum(P, 'expense');
+  const saved = inc - exp, rate = inc ? saved / inc : null, fixed = F.filter(x => x.type === 'expense' && x.fixed).reduce((s, x) => s + x.v, 0);
+  const delta = (a, b) => b ? `${a >= b ? '+' : '−'}${Math.abs(Math.round((a - b) / b * 100))}% face ao período anterior` : 'sem dados no período anterior';
+  // por categoria (despesas), com o período anterior
+  const byCat = {}, byCatP = {};
+  for (const x of F) if (x.type === 'expense') byCat[x.cat] = (byCat[x.cat] || 0) + x.v;
+  for (const x of P) if (x.type === 'expense') byCatP[x.cat] = (byCatP[x.cat] || 0) + x.v;
+  const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]), cmax = cats[0]?.[1] || 1;
+  const catName = id => id ? catOf(id).name : 'Sem categoria', catColor = id => id ? catOf(id).color : '#D0D3D8';
+  // mapa categoria × mês (10 maiores)
+  const heat = cats.slice(0, 10).map(([id]) => ({id, vals: months.map(mm => F.filter(x => x.type === 'expense' && x.cat === id && monthKey(x.date) === mm).reduce((s, x) => s + x.v, 0))}));
+  // entidades
+  const byEnt = {};
+  for (const x of F) if (x.type === 'expense' && x.ent && S.ents[x.ent]) { const o = byEnt[x.ent] ||= {v:0, n:0}; o.v += x.v; o.n++; }
+  const ents = Object.entries(byEnt).sort((a, b) => b[1].v - a[1].v).slice(0, 10), emax = ents[0]?.[1].v || 1;
+  const noEnt = F.filter(x => x.type === 'expense' && !(x.ent && S.ents[x.ent])).reduce((s, x) => s + x.v, 0);
+  // dia da semana (segunda a domingo)
+  const wd = [0, 0, 0, 0, 0, 0, 0];
+  for (const x of F) if (x.type === 'expense') wd[(ymd(x.date).getDay() + 6) % 7] += x.v;
+  const wmax = Math.max(1, ...wd), WD = ['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'];
+  // maiores despesas
+  const big = F.filter(x => x.type === 'expense').sort((a, b) => b.v - a.v).slice(0, 10);
+  const todo = Object.values(S.txs).filter(t => t.date >= from && t.date <= to && (!acc || t.account_id === acc) && missingOf(t).length).length;
+  const label = PERIODS.find(p => p[0] === S.st.p)?.[1] || '';
+  const cell = (v, max) => { const a = max ? v / max : 0; return `<td class="n hc" style="background:rgba(47,107,216,${(a * .55).toFixed(2)});color:${a > .6 ? '#fff' : 'inherit'}" title="${esc(fmt(v))}">${v ? esc(fmt0(v)) : ''}</td>`; };
+
+  m.innerHTML = `<div class="top"><div><h1>Estatísticas</h1><p class="sub">${esc(shortDate(from))} ${from.slice(0, 4)} a ${esc(shortDate(to))} ${to.slice(0, 4)}, comparado com o período anterior de igual duração.</p></div></div>
+  <div class="filters">
+   <select id="stp" aria-label="Período">${PERIODS.map(([k, l]) => `<option value="${k}" ${k === S.st.p ? 'selected' : ''}>${l}</option>`).join('')}</select>
+   ${S.st.p === 'custom' ? `<input type="date" id="stf" value="${esc(S.st.from || from)}" aria-label="De" style="flex:0 1 160px"><input type="date" id="stt" value="${esc(S.st.to || to)}" aria-label="Até" style="flex:0 1 160px">` : ''}
+   <select id="sta" aria-label="Conta"><option value="">Todas as contas</option>${accList(true).map(a => `<option value="${esc(a.id)}" ${a.id === acc ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+  </div>
+  ${todo ? `<p class="note" style="margin:0 0 8px">${todo} ${todo === 1 ? 'movimento' : 'movimentos'} deste período ainda por classificar: contam nos totais, mas aparecem como “Sem categoria” ou sem entidade. <a class="link" href="#movimentos" data-act="gotodo">Classificar</a></p>` : ''}
+  <div class="stats">
+   <div class="card stat"><div class="k">Receitas</div><div class="v pos">${esc(fmt(inc))}</div><div class="h">${esc(delta(inc, pinc))}</div></div>
+   <div class="card stat"><div class="k">Despesas</div><div class="v">${esc(fmt(exp))}</div><div class="h">${esc(delta(exp, pexp))}</div></div>
+   <div class="card stat"><div class="k">${saved < 0 ? 'Gastaste a mais' : 'Poupaste'}</div><div class="v ${saved < 0 ? 'neg' : ''}">${esc(fmt(Math.abs(saved)))}</div><div class="h">${rate == null ? 'sem receitas no período' : `taxa de poupança de ${Math.round(rate * 100)}%`}</div></div>
+   <div class="card stat"><div class="k">Despesa por mês</div><div class="v">${esc(fmt(Math.round(exp / months.length)))}</div><div class="h">${exp ? `${Math.round(fixed / exp * 100)}% em movimentos fixos` : 'média do período'}</div></div>
+  </div>
+  <div class="grid g2">
+   <section class="card"><h2>Receitas e despesas por mês</h2><p class="csub">Barras: quanto entrou e saiu. Ponto: quanto sobrou.</p><div class="fig"><svg id="stMonth" role="img" aria-label="Receitas e despesas por mês"></svg></div>
+    <div class="legend"><span><i style="background:#3E9A6A"></i>Receitas</span><span><i style="background:#9DB7E8"></i>Despesas</span><span><i style="background:#1F2328;border-radius:50%"></i>Saldo do mês</span></div></section>
+   <section class="card"><h2>Património</h2><p class="csub">Soma das contas no fim de cada mês, com os investimentos pelo valor registado.</p><div class="fig"><svg id="stWorth" role="img" aria-label="Património no fim de cada mês"></svg></div></section>
+  </div>
+  <section class="card" style="margin-top:12px"><h2>Despesas por categoria</h2><p class="csub">Comparado com ${esc(shortDate(pr.from))} ${pr.from.slice(0, 4)} a ${esc(shortDate(pr.to))} ${pr.to.slice(0, 4)}.</p>
+   ${cats.length ? `<table class="ctab"><thead><tr><th>Categoria</th><th class="n">Período</th><th class="n hide-m">Anterior</th><th class="n">Variação</th><th class="hide-m" style="width:30%"></th></tr></thead><tbody>${cats.map(([id, v]) => { const pv = byCatP[id] || 0, d = pv ? Math.round((v - pv) / pv * 100) : null; return `<tr style="cursor:default"><td>${dot(catColor(id))} ${esc(catName(id))}</td><td class="n">${esc(fmt(v))}</td><td class="n hide-m lbl">${pv ? esc(fmt(pv)) : '—'}</td><td class="n ${d > 0 ? 'neg' : d < 0 ? 'pos' : ''}">${d == null ? '<span class="lbl">novo</span>' : `${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d)}%`}</td><td class="hide-m"><span class="hbar"><i style="width:${(v / cmax * 100).toFixed(1)}%"></i></span></td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">Sem despesas neste período.</div>'}
+  </section>
+  ${heat.length && months.length > 1 ? `<section class="card" style="margin-top:12px"><h2>Categorias mês a mês</h2><p class="csub">Em euros. Quanto mais escuro, maior a despesa dessa categoria nesse mês.</p>
+   <div class="scroll"><table class="heat"><thead><tr><th></th>${months.map(mm => `<th class="n">${esc(monthShort(mm))}${months.length > 12 || mm.slice(0, 4) !== to.slice(0, 4) ? ` <span class="lbl">${mm.slice(2, 4)}</span>` : ''}</th>`).join('')}<th class="n">Total</th></tr></thead>
+   <tbody>${heat.map(h => { const mx = Math.max(...h.vals); return `<tr style="cursor:default"><td class="hn">${dot(catColor(h.id))} ${esc(catName(h.id))}</td>${h.vals.map(v => cell(v, mx)).join('')}<td class="n"><b style="font-weight:500">${esc(fmt0(h.vals.reduce((a, b) => a + b, 0)))}</b></td></tr>`; }).join('')}</tbody></table></div></section>` : ''}
+  <div class="grid g2">
+   <section class="card"><h2>Onde gastaste mais</h2><p class="csub">As 10 entidades com mais despesa${noEnt ? `. ${esc(fmt(noEnt))} sem entidade` : ''}.</p>
+    ${ents.length ? `<div class="bars">${ents.map(([id, o]) => `<div class="bar"><div class="bh"><span class="nm"><a class="link" style="min-height:auto" href="#entidades" data-act="editent" data-id="${esc(id)}">${esc(entName(id))}</a> <span class="lbl">${o.n}×</span></span><b class="num" style="font-weight:400">${esc(fmt(o.v))}</b></div><div class="tr" style="margin-left:0"><i style="width:${(o.v / emax * 100).toFixed(1)}%"></i></div></div>`).join('')}</div>` : '<div class="empty">Ainda sem entidades neste período.</div>'}</section>
+   <section class="card"><h2>Despesa por dia da semana</h2><p class="csub">Total gasto em cada dia da semana no período.</p>
+    <div class="bars">${WD.map((d, k) => `<div class="bar"><div class="bh"><span class="nm">${d}</span><b class="num" style="font-weight:400">${esc(fmt(wd[k]))}</b><small>${exp ? Math.round(wd[k] / exp * 100) : 0}%</small></div><div class="tr" style="margin-left:0"><i style="width:${(wd[k] / wmax * 100).toFixed(1)}%"></i></div></div>`).join('')}</div></section>
+  </div>
+  <section class="card" style="margin-top:12px"><h2>Maiores despesas</h2><p class="csub">As 10 maiores do período (a tua parte, nas divididas).</p>
+   ${big.length ? `<div class="rows">${big.map(x => x.t.virtual ? txRow({...x.t, virtual:true, date:x.date, amount:x.v, type:'expense'}, true) : txRow(x.t, true)).join('')}</div>` : '<div class="empty">Sem despesas neste período.</div>'}</section>`;
+
+  $('#stp').addEventListener('change', e => { S.st.p = e.target.value; render(); });
+  $('#sta').addEventListener('change', e => { S.st.acc = e.target.value; render(); });
+  $('#stf')?.addEventListener('change', e => { S.st.from = e.target.value; render(); });
+  $('#stt')?.addEventListener('change', e => { S.st.to = e.target.value; render(); });
+
+  // gráfico: receitas e despesas por mês
+  const sm = $('#stMonth'), md = months.map(mm => ({mm, inc:F.filter(x => x.type === 'income' && monthKey(x.date) === mm).reduce((s, x) => s + x.v, 0), exp:F.filter(x => x.type === 'expense' && monthKey(x.date) === mm).reduce((s, x) => s + x.v, 0)}));
+  observe(sm, () => {
+    const W = sm.clientWidth, H = sm.clientHeight; if (!W || !H) return;
+    const top = 10, bot = 24, ch = H - top - bot, n = md.length;
+    const mx = Math.max(1, ...md.map(d => Math.max(d.inc, d.exp))), mn = Math.min(0, ...md.map(d => d.inc - d.exp));
+    const Y = v => top + ch - (v - mn) / (mx - mn) * ch, gw = W / n, bw = Math.max(3, Math.min(14, gw * 0.28));
+    let o = `<line x1="0" x2="${W}" y1="${Y(0)}" y2="${Y(0)}" stroke="#D9DADE"/>`;
+    const every = Math.ceil(n / Math.max(1, Math.floor(W / 46)));
+    md.forEach((d, i) => {
+      const cx = gw * i + gw / 2;
+      o += `<rect x="${cx - bw - 1}" y="${Y(d.inc)}" width="${bw}" height="${Y(0) - Y(d.inc)}" rx="2" fill="#3E9A6A"><title>${esc(monthShort(d.mm))}: receitas ${esc(fmt(d.inc))}</title></rect>`;
+      o += `<rect x="${cx + 1}" y="${Y(d.exp)}" width="${bw}" height="${Y(0) - Y(d.exp)}" rx="2" fill="#9DB7E8"><title>${esc(monthShort(d.mm))}: despesas ${esc(fmt(d.exp))}</title></rect>`;
+      o += `<circle cx="${cx}" cy="${Y(d.inc - d.exp)}" r="3.5" fill="${d.inc - d.exp < 0 ? '#B42318' : '#1F2328'}"><title>Saldo ${esc(fmt(d.inc - d.exp))}</title></circle>`;
+      if (i % every === 0) o += `<text x="${cx}" y="${H - 6}" text-anchor="middle" font-size="12" fill="#6B7078">${esc(monthShort(d.mm))}</text>`;
+    });
+    sm.innerHTML = o;
+  });
+  // gráfico: património
+  // o gráfico começa no primeiro mês em que há contas ou movimentos
+  const firstMk = [...Object.values(S.txs).filter(t => !acc || t.account_id === acc || t.to_account_id === acc).map(t => monthKey(t.date)), ...Object.values(S.accounts).filter(a => !acc || a.id === acc).map(a => String(a.created_at || '').slice(0, 7)).filter(Boolean)].sort()[0] || months[0];
+  const wMonths = months.filter(mm => mm >= firstMk).length ? months.filter(mm => mm >= firstMk) : months.slice(-1);
+  const sw = $('#stWorth'), wpts = wMonths.map(mm => { const e = iso(new Date(+mm.slice(0, 4), +mm.slice(5, 7), 0)); const d = e > today() ? today() : e; return {mm, v:worthAt(d, acc)}; });
+  observe(sw, () => {
+    const W = sw.clientWidth, H = sw.clientHeight; if (!W || !H) return;
+    const top = 18, bot = 24, l = 6, r = 6, ch = H - top - bot;
+    let lo = Math.min(...wpts.map(p => p.v)), hi = Math.max(...wpts.map(p => p.v)); const pad = (hi - lo) * .15 || Math.abs(hi) * .05 || 100; lo -= pad; hi += pad;
+    const X = i => wpts.length === 1 ? W / 2 : l + (W - l - r) * i / (wpts.length - 1), Y = v => top + ch - (v - lo) / (hi - lo) * ch;
+    let o = ''; for (let g = 0; g <= 3; g++) { const y = top + ch * g / 3; o += `<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="#EEEEF0"/>`; }
+    o += `<path d="${wpts.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(p.v).toFixed(1)}`).join('')} L${X(wpts.length - 1)},${top + ch} L${X(0)},${top + ch}Z" fill="rgba(47,107,216,.08)"/>`;
+    o += `<path d="${wpts.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(p.v).toFixed(1)}`).join('')}" fill="none" stroke="#2F6BD8" stroke-width="2"/>`;
+    const every = Math.ceil(wpts.length / Math.max(1, Math.floor(W / 46)));
+    wpts.forEach((p, i) => { o += `<circle cx="${X(i)}" cy="${Y(p.v)}" r="2.5" fill="#2F6BD8"><title>${esc(monthShort(p.mm))}: ${esc(fmt(p.v))}</title></circle>`; if (i % every === 0 || i === wpts.length - 1) o += `<text x="${X(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === wpts.length - 1 ? 'end' : 'middle'}" font-size="12" fill="#6B7078">${esc(monthShort(p.mm))}</text>`; });
+    const lp = wpts[wpts.length - 1]; o += `<text x="${W - r}" y="12" text-anchor="end" font-size="12" fill="#2F6BD8">${esc(fmt(lp.v))}</text>`;
+    sw.innerHTML = o;
+  });
 }
 
 /* =================== investimentos =================== */
@@ -686,11 +954,11 @@ function invHistSheet(accId){
 
 /* =================== entidades =================== */
 // Totais de um ano por entidade. Nas despesas divididas conta só a minha parte.
-function entStats(year, type, catF){
+function entStats(year, type, catF, acc){
   const by = new Map(), none = {total:0, n:0}; let total = 0;
   const y = String(year);
   for (const t of Object.values(S.txs)) {
-    if (t.type !== type || !t.date.startsWith(y) || (catF && t.category_id !== catF)) continue;
+    if (t.type !== type || !t.date.startsWith(y) || (catF && t.category_id !== catF) || (acc && t.account_id !== acc)) continue;
     const v = type === 'expense' ? myShare(t) : t.amount; if (!v) continue;
     total += v;
     const k = t.entity_id && S.ents[t.entity_id] ? t.entity_id : '';
@@ -705,14 +973,17 @@ const mainCat = o => Object.entries(o.cats).sort((a, b) => b[1] - a[1])[0]?.[0];
 
 function vEnts(m){
   const year = S.year, type = S.entType, catF = S.entCat && S.categories[S.entCat]?.type === type ? S.entCat : '';
-  const {list, total, none} = entStats(year, type, catF);
+  const acc = S.entAcc && S.accounts[S.entAcc] ? S.entAcc : '';
+  const {list, total, none} = entStats(year, type, catF, acc);
   const now = new Date(), months = year === now.getFullYear() ? now.getMonth() + 1 : year < now.getFullYear() ? 12 : 1;
   const max = list[0]?.total || 1, out = type === 'expense';
   m.innerHTML = `<div class="top"><div><h1>Entidades</h1><p class="sub">Onde gastas e de quem recebes, ao longo do ano.</p></div>
    <div class="mon"><button data-act="yprev" aria-label="Ano anterior"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span style="min-width:5em">${year}</span><button data-act="ynext" aria-label="Ano seguinte"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div></div>
   ${!S.entsOk ? `<section class="card"><h2>Falta atualizar a base de dados</h2><p class="csub">Para usar entidades, corre outra vez o ficheiro supabase/schema.sql no SQL Editor do Supabase. Não apaga nada e converte os nomes das tuas regras de importação em entidades.</p></section>` : `
   <div class="filters"><div class="seg" style="margin:0;flex:0 0 240px"><label><input type="radio" name="etype" value="expense" ${out ? 'checked' : ''}>Despesas</label><label><input type="radio" name="etype" value="income" ${out ? '' : 'checked'}>Receitas</label></div>
-   <select id="ecat" aria-label="Categoria"><option value="">Todas as categorias</option>${catList(type).map(c => `<option value="${esc(c.id)}" ${c.id === catF ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+   <select id="ecat" aria-label="Categoria"><option value="">Todas as categorias</option>${catList(type).map(c => `<option value="${esc(c.id)}" ${c.id === catF ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+   <select id="eacc" aria-label="Conta"><option value="">Todas as contas</option>${accList(true).map(a => `<option value="${esc(a.id)}" ${a.id === acc ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+   <input id="eq" type="search" placeholder="Procurar entidade" aria-label="Procurar entidade" value="${esc(S.entQ || '')}"></div>
   <div class="stats" style="margin-top:8px">
    <div class="card stat"><div class="k">${out ? 'Gasto' : 'Recebido'} em ${year}</div><div class="v ${out ? '' : 'pos'}">${esc(fmt(total))}</div><div class="h">${catF ? esc(catOf(catF).name) : 'todas as categorias'}</div></div>
    <div class="card stat"><div class="k">Por mês, em média</div><div class="v">${esc(fmt(Math.round(total / months)))}</div><div class="h">${months === 12 ? 'nos 12 meses' : `nos ${months} ${months === 1 ? 'mês' : 'meses'} até agora`}</div></div>
@@ -720,11 +991,14 @@ function vEnts(m){
    <div class="card stat"><div class="k">Sem entidade</div><div class="v">${esc(fmt(none.total))}</div><div class="h">${none.n ? `${none.n} ${none.n === 1 ? 'movimento' : 'movimentos'} por identificar` : 'tudo identificado'}</div></div>
   </div>
   <section class="card" style="margin-top:12px"><div class="hd"><div><h2>${out ? 'Onde gastaste' : 'De quem recebeste'} em ${year}</h2><p class="csub">Toca numa entidade para ver os movimentos, mudar o nome ou juntá-la a outra.</p></div></div>
-   ${list.length ? `<div class="rows">${list.map(o => { const e = S.ents[o.id], c = catOf(mainCat(o)); return `<button class="r ent" data-act="editent" data-id="${esc(o.id)}"><span class="t" style="display:grid;gap:3px"><span style="display:flex;gap:8px;align-items:center">${dot(c.color)}<strong>${esc(e.name)}</strong><span class="hide-m">${esc(c.name)}</span></span><span>${o.n} ${o.n === 1 ? 'movimento' : 'movimentos'}, média ${esc(fmt(Math.round(o.total / o.n)))}, o último a ${esc(shortDate(o.last))}</span><span class="tr"><i style="width:${(o.total / max * 100).toFixed(1)}%"></i></span></span><span class="amt ${out ? '' : 'in'}">${esc(fmt(o.total))}<small>${total ? Math.round(o.total / total * 100) : 0}%</small></span></button>`; }).join('')}</div>`
+   ${list.length ? `<div class="rows">${list.map(o => { const e = S.ents[o.id], c = catOf(mainCat(o)); return `<button class="r ent" data-act="editent" data-id="${esc(o.id)}" data-name="${esc(e.name.toLowerCase())}"><span class="t" style="display:grid;gap:3px"><span style="display:flex;gap:8px;align-items:center">${dot(c.color)}<strong>${esc(e.name)}</strong><span class="hide-m">${esc(c.name)}</span></span><span>${o.n} ${o.n === 1 ? 'movimento' : 'movimentos'}, média ${esc(fmt(Math.round(o.total / o.n)))}, o último a ${esc(shortDate(o.last))}</span><span class="tr"><i style="width:${(o.total / max * 100).toFixed(1)}%"></i></span></span><span class="amt ${out ? '' : 'in'}">${esc(fmt(o.total))}<small>${total ? Math.round(o.total / total * 100) : 0}%</small></span></button>`; }).join('')}</div>`
    : `<div class="empty">Ainda não há ${out ? 'despesas' : 'receitas'} com entidade em ${year}. Escreve a entidade ao registar um movimento, ou importa um extrato.</div>`}
   </section>`}`;
   m.querySelectorAll('input[name=etype]').forEach(r => r.addEventListener('change', e => { S.entType = e.target.value; S.entCat = ''; render(); }));
   $('#ecat')?.addEventListener('change', e => { S.entCat = e.target.value; render(); });
+  $('#eacc')?.addEventListener('change', e => { S.entAcc = e.target.value; render(); });
+  const filt = () => { const q = (S.entQ || '').trim().toLowerCase(); m.querySelectorAll('.r.ent').forEach(r => { r.hidden = !!q && !r.dataset.name.includes(q); }); };
+  $('#eq')?.addEventListener('input', e => { S.entQ = e.target.value; filt(); }); filt();
 }
 
 function entSheet(id){
@@ -1314,6 +1588,14 @@ function settleTxSheet(id){
   <div class="fbtn"><button type="button" class="btn dng" data-act="deltx" data-id="${esc(id)}">Apagar movimento</button><button type="button" class="btn" data-act="close">Fechar</button></div>`);
 }
 
+// Telemóvel: os separadores que não cabem na barra de baixo
+function moreSheet(){
+  const np = pending().length;
+  const items = [['recorrentes','Fixos','repeat', np ? `${np} por confirmar` : 'Renda, salário, subscrições'],['entidades','Entidades','tag','Quanto gastas em cada sítio'],['investimentos','Investimentos','trend','Valor, reforços e ganhos'],['contas','Contas e categorias','card','Contas, categorias, regras, definições'],['importar','Importar extrato','list','Ler o Excel do banco']];
+  openSheet(`<h2>Mais</h2><div class="rows">${items.map(([k, l, ic, d]) => `<a class="r" href="#${k}" style="text-decoration:none;color:inherit">${svg(ic)}<span class="t" style="display:grid"><strong>${l}</strong><span>${esc(d)}</span></span>${k === 'recorrentes' && np ? `<span class="badge">${np}</span>` : ''}</a>`).join('')}</div>
+  <div class="fbtn"><button type="button" class="btn" data-act="close">Fechar</button></div>`);
+}
+
 function profileSheet(){
   openSheet(`<h2>O meu nome</h2><form id="pf">
    <label class="fl">Como te chamamos?<input name="name" maxlength="40" value="${esc(S.name)}" autocomplete="given-name" placeholder="O teu nome"></label>
@@ -1384,10 +1666,15 @@ function exportCsv(){
 
 /* =================== ações =================== */
 document.addEventListener('click', async e => {
+  if (e.target.matches('input[data-sel], #selAll') || e.target.closest('td.ck')) return;
   const b = e.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, id = b.dataset.id;
   if (a === 'close') return closeSheet();
-  if (a === 'mprev' || a === 'mnext') { S.month = shiftMonth(S.month, a === 'mprev' ? -1 : 1); return render(); }
+  if (a === 'mprev' || a === 'mnext') { const step = route() === 'movimentos' && movSpan() === 'year' ? 12 : 1; S.month = shiftMonth(S.month, a === 'mprev' ? -step : step); return render(); }
+  if (a === 'sort') { const k = b.dataset.k; if ((S.f.sort || 'date') === k) S.f.dir = S.f.dir === 'asc' ? 'desc' : 'asc'; else { S.f.sort = k; S.f.dir = 'desc'; } return fillMov(); }
+  if (a === 'showtodo') { S.f.st = 'todo'; const s = $('#fst'); if (s) s.value = 'todo'; return fillMov(); }
+  if (a === 'bulkclear') { S.sel.clear(); return fillMov(); }
+  if (a === 'bulkapply') return bulkApply(b);
   if (a === 'logout') { closeSheet(); await sb.auth.signOut(); return; }
   if (a === 'reload') { S.state = 'loading'; render(); try { await loadAll(); S.state = 'ready'; } catch { S.state = 'error'; } return render(); }
   if (S.state !== 'ready') return;
@@ -1425,6 +1712,9 @@ document.addEventListener('click', async e => {
   if (a === 'editrec') return recSheet(id);
   if (a === 'delrec') return del('recurring', id, 'Movimento fixo');
   if (a === 'export') return exportCsv();
+  if (a === 'gotodo') { e.preventDefault(); S.f.st = 'todo'; S.f.span = 'all'; location.hash = 'movimentos'; if (route() === 'movimentos') { $('#movShell')?.remove(); render(); } return; }
+  if (a === 'more') return moreSheet();
+  if (a === 'togglef') { $('#moref').classList.toggle('open'); return; }
   if (a === 'goinv') { location.hash = 'investimentos'; return; }
   if (a === 'newinv') { closeSheet(); accSheet(); const k = $('#af [name=kind]'); if (k) { k.value = 'invest'; k.dispatchEvent(new Event('change')); } return; }
   if (a === 'newval') return valSheet(id);

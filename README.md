@@ -32,6 +32,17 @@ entidade patronal…). É diferente da categoria: o Continente e o Pingo Doce po
 - Tocando numa entidade, podes mudar o nome, a categoria habitual, **juntá-la a outra** (por exemplo
   "Continente Bom Dia" com "Continente") ou apagá-la. Ao juntar, os movimentos, fixos e regras passam para a outra.
 
+## Movimentos e estatísticas
+
+- **Movimentos** aparece em tabela (data, descrição, categoria, conta, valor), com ordenação por data ou valor.
+  Os movimentos **por classificar** (sem categoria ou sem entidade) ficam assinalados a amarelo, com o que falta.
+  Filtros: período (mês, ano ou tudo), tipo, estado, conta, categoria, entidade, valor mínimo e pesquisa
+  (também no texto original do banco). Podes **selecionar vários** e dar-lhes a mesma categoria e entidade de uma vez.
+- **Estatísticas**, para um período e conta à escolha, comparando com o período anterior de igual duração:
+  receitas, despesas, poupança e taxa de poupança, despesa média por mês e peso dos fixos; receitas e despesas
+  por mês; património no fim de cada mês (investimentos pelo valor); despesas por categoria com variação;
+  mapa categorias × meses; entidades onde mais gastas; despesa por dia da semana; maiores despesas.
+
 ## Investimentos e aforro
 
 1. Cria uma conta do tipo **Investimento** para cada sítio onde tens dinheiro investido (XTB, Certificados de
@@ -117,6 +128,9 @@ Assim, os links dos emails de confirmação e de recuperação da palavra-passe 
 ---
 
 ## Atualizar a aplicação
+
+**Para a versão 12 (tabela, estatísticas, filtros):** não há nada a mudar no Supabase. No GitHub carrega
+`app.js`, `styles.css`, `sw.js` e `README.md`.
 
 **Para a versão 11 (investimentos):** volta a correr o `supabase/schema.sql` no SQL Editor do Supabase (não
 apaga nada). No GitHub carrega `app.js`, `styles.css`, `sw.js`, `README.md` e `supabase/schema.sql`.
