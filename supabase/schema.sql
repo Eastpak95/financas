@@ -406,13 +406,44 @@ begin
   return new;
 end $$;
 
+-- =====================================================================
+-- PESSOAS DE FORA (v13): dividir despesas com quem não usa a aplicação
+-- =====================================================================
+-- A pessoa é uma entidade tua (só tu a vês). Cada linha mexe no que essa pessoa te deve:
+--   kind = 'share'   : a parte dela numa despesa que pagaste (amount > 0: fica a dever-te)
+--   kind = 'payment' : um acerto (amount < 0: pagou-te; amount > 0: pagaste-lhe tu)
+-- Saldo com a pessoa = soma de amount (> 0: deve-te; < 0: deves-lhe).
+create table if not exists public.entity_shares (
+  id             uuid primary key default gen_random_uuid(),
+  user_id        uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  entity_id      uuid not null references public.entities(id) on delete cascade,
+  transaction_id uuid references public.transactions(id) on delete cascade,
+  kind           text not null check (kind in ('share','payment')),
+  amount         bigint not null check (amount <> 0),   -- cêntimos, com sinal
+  date           date not null default current_date,
+  created_at     timestamptz not null default now()
+);
+create index if not exists entity_shares_tx on public.entity_shares (transaction_id);
+create index if not exists entity_shares_entity on public.entity_shares (entity_id);
+
+alter table public.entity_shares enable row level security;
+drop policy if exists "own rows" on public.entity_shares;
+create policy "own rows" on public.entity_shares for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid())
+              and exists (select 1 from public.entities e where e.id = entity_id and e.user_id = (select auth.uid()))
+              and (transaction_id is null or exists (select 1 from public.transactions t where t.id = transaction_id and t.user_id = (select auth.uid()))));
+
+-- Regras de importação: "este movimento é um acerto com a pessoa da regra" (ex.: MB WAY do Rui)
+alter table public.import_rules add column if not exists settles boolean not null default false;
+
 -- ---------------------------------------------------------------------
 -- Sincronização em tempo real entre telemóvel e computador
 -- ---------------------------------------------------------------------
 do $$
 declare t text;
 begin
-  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits','import_rules','entities','valuations'] loop
+  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits','import_rules','entities','valuations','entity_shares'] loop
     if not exists (select 1 from pg_publication_tables
                    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
       execute format('alter publication supabase_realtime add table public.%I', t);

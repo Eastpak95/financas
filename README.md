@@ -19,6 +19,20 @@ gráficos mensais, pesquisa e filtros, exportação para CSV e **despesas partil
 
 Só quem registou uma despesa dividida a pode alterar ou apagar. A outra pessoa vê-a, mas não a muda.
 
+### Pessoas de fora (sem conta na aplicação)
+
+Para dividir uma despesa com amigos que não usam a aplicação (por exemplo um jantar que pagaste por todos):
+
+1. Ao registar a despesa, toca em **Dividir esta despesa** e acrescenta as pessoas e a parte de cada uma
+   (ou **Partes iguais**). Nos teus gráficos conta só a tua parte; a conta com que pagaste desce o total.
+2. Em **Partilhado → Pessoas de fora** vês quanto te deve cada pessoa.
+3. Quando te pagarem, toca em **Recebi** e escolhe a conta onde entrou o dinheiro (pode ser outra, por exemplo
+   pagaste com o cartão refeição e recebes na conta principal). Não conta como receita.
+4. Na importação de extratos, o MB WAY de um amigo pode ser marcado como "Esta pessoa pagou-me a parte dela"
+   (escreve o nome dele na entidade). Fica numa regra para as próximas vezes.
+
+Estas pessoas são entidades tuas: só tu as vês. Também funciona ao contrário ("Paguei").
+
 ## Entidades
 
 Cada movimento pode ter uma **entidade**: onde compraste ou de quem recebeste (Continente, Pingo Doce, a tua
@@ -128,6 +142,9 @@ Assim, os links dos emails de confirmação e de recuperação da palavra-passe 
 ---
 
 ## Atualizar a aplicação
+
+**Para a versão 13 (pessoas de fora):** volta a correr o `supabase/schema.sql` no SQL Editor do Supabase (não
+apaga nada). No GitHub carrega `app.js`, `styles.css`, `sw.js`, `README.md` e `supabase/schema.sql`.
 
 **Para a versão 12 (tabela, estatísticas, filtros):** não há nada a mudar no Supabase. No GitHub carrega
 `app.js`, `styles.css`, `sw.js` e `README.md`.

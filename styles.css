@@ -321,3 +321,9 @@ nav.bot button.nl{background:none;border:0;font:inherit;width:100%;cursor:pointe
   .moref.open{display:flex;flex-wrap:wrap;gap:8px;width:100%}
   .moref.open>*{flex:1 1 45%}
 }
+
+/* pessoas de fora */
+.xrow{display:flex;gap:6px;margin-bottom:6px}
+.xrow [name=xn]{flex:1 1 60%;min-height:36px;border:1px solid var(--line);border-radius:var(--r-sm);padding:0 10px;font-size:15px;background:var(--card)}
+.xrow [name=xa]{flex:0 1 110px;min-height:36px;border:1px solid var(--line);border-radius:var(--r-sm);padding:0 10px;font-size:15px;text-align:right;background:var(--card)}
+.xrow .dng{min-width:36px;font-size:18px}
