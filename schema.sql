@@ -13,7 +13,7 @@ create table if not exists public.accounts (
   id          uuid primary key default gen_random_uuid(),
   user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
   name        text not null check (char_length(name) between 1 and 60),
-  kind        text not null default 'bank' check (kind in ('bank','cash','card','savings','meal')),
+  kind        text not null default 'bank',
   initial     bigint not null default 0,          -- saldo inicial, em cêntimos
   archived    boolean not null default false,
   created_at  timestamptz not null default now()
@@ -264,13 +264,246 @@ begin
   return new;
 end $$;
 
+-- =====================================================================
+-- IMPORTAÇÃO DE EXTRATOS (v9): regras de nomes de cada utilizador
+-- =====================================================================
+-- Os modelos de cada banco estão no código da aplicação (bancos.js) e são iguais para todos.
+-- As regras ("quando a descrição contém X, chamar Y, categoria Z") são de cada pessoa.
+create table if not exists public.import_rules (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  pattern     text not null check (char_length(pattern) between 2 and 80),   -- texto em MAIÚSCULAS, sem acentos
+  name        text not null default '' check (char_length(name) <= 60),
+  category_id uuid references public.categories(id) on delete set null,
+  ignore      boolean not null default false,                                -- não importar estes movimentos
+  split_with  uuid references auth.users(id) on delete set null,             -- dividir automaticamente com esta pessoa
+  split_pct   numeric(5,2) check (split_pct is null or (split_pct >= 0 and split_pct < 100)),  -- a minha parte (%)
+  created_at  timestamptz not null default now(),
+  constraint import_rules_unique unique (user_id, pattern)
+);
+
+alter table public.import_rules enable row level security;
+drop policy if exists "own rows" on public.import_rules;
+create policy "own rows" on public.import_rules for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid())
+              and (category_id is null or exists (select 1 from public.categories c where c.id = category_id and c.user_id = (select auth.uid())))
+              and (split_with is null or public.is_connected((select auth.uid()), split_with)));
+
+-- Cada movimento importado guarda a descrição original do banco e uma chave que impede duplicados
+alter table public.transactions add column if not exists bank_desc text check (bank_desc is null or char_length(bank_desc) <= 200);
+alter table public.transactions add column if not exists import_key text check (import_key is null or char_length(import_key) <= 300);
+create unique index if not exists transactions_import_key on public.transactions (user_id, import_key);
+
+-- =====================================================================
+-- ENTIDADES (v10): onde compraste ou de quem recebeste (Continente, Pingo Doce…)
+-- =====================================================================
+create table if not exists public.entities (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name        text not null check (char_length(name) between 1 and 60),
+  category_id uuid references public.categories(id) on delete set null,   -- categoria habitual
+  created_at  timestamptz not null default now()
+);
+create unique index if not exists entities_user_name on public.entities (user_id, lower(name));
+
+alter table public.entities enable row level security;
+drop policy if exists "own rows" on public.entities;
+create policy "own rows" on public.entities for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid())
+              and (category_id is null or exists (select 1 from public.categories c where c.id = category_id and c.user_id = (select auth.uid()))));
+
+alter table public.transactions add column if not exists entity_id uuid references public.entities(id) on delete set null;
+alter table public.recurring    add column if not exists entity_id uuid references public.entities(id) on delete set null;
+alter table public.import_rules add column if not exists entity_id uuid references public.entities(id) on delete set null;
+create index if not exists transactions_entity on public.transactions (entity_id);
+
+-- Um movimento só pode usar contas, categorias, entidades e divisões da própria pessoa
+create or replace function public.check_tx_refs() returns trigger
+language plpgsql security invoker as $$
+begin
+  if not exists (select 1 from public.accounts where id = new.account_id and user_id = new.user_id)
+     or (new.to_account_id is not null and not exists (select 1 from public.accounts where id = new.to_account_id and user_id = new.user_id))
+     or (new.category_id is not null and not exists (select 1 from public.categories where id = new.category_id and user_id = new.user_id))
+     or (new.entity_id is not null and not exists (select 1 from public.entities where id = new.entity_id and user_id = new.user_id))
+     or (new.split_id is not null and not exists (select 1 from public.splits where id = new.split_id and new.user_id in (creditor, debtor)))
+  then raise exception 'Referência inválida';
+  end if;
+  return new;
+end $$;
+
+-- Fixos e regras também só podem usar entidades da própria pessoa
+create or replace function public.check_entity_owner() returns trigger
+language plpgsql security invoker as $$
+begin
+  if new.entity_id is not null and not exists (select 1 from public.entities where id = new.entity_id and user_id = new.user_id)
+  then raise exception 'Referência inválida';
+  end if;
+  return new;
+end $$;
+drop trigger if exists check_entity_owner on public.recurring;
+create trigger check_entity_owner before insert or update on public.recurring for each row execute function public.check_entity_owner();
+drop trigger if exists check_entity_owner on public.import_rules;
+create trigger check_entity_owner before insert or update on public.import_rules for each row execute function public.check_entity_owner();
+
+-- Conversão dos dados que já existiam (só faz alguma coisa da primeira vez):
+-- 1) cada nome usado nas regras de importação passa a ser uma entidade, com a categoria da regra
+insert into public.entities (user_id, name, category_id)
+select distinct on (r.user_id, lower(trim(r.name))) r.user_id, left(trim(r.name), 60), r.category_id
+from public.import_rules r
+where not r.ignore and trim(r.name) <> ''
+order by r.user_id, lower(trim(r.name)), r.created_at
+on conflict do nothing;
+-- 2) as regras ficam ligadas à entidade com o mesmo nome
+update public.import_rules r set entity_id = e.id
+from public.entities e
+where r.entity_id is null and not r.ignore and e.user_id = r.user_id and lower(e.name) = lower(trim(r.name));
+-- 3) os movimentos importados (cuja nota é o nome dado na importação) ficam ligados à entidade
+update public.transactions t set entity_id = e.id
+from public.entities e
+where t.entity_id is null and t.import_key is not null and e.user_id = t.user_id and lower(e.name) = lower(trim(t.note));
+
+-- =====================================================================
+-- INVESTIMENTOS (v11): contas de investimento e o seu valor ao longo do tempo
+-- =====================================================================
+-- Tipos de conta: 'invest' = investimentos e aforro (XTB, Certificados de Aforro…)
+alter table public.accounts drop constraint if exists accounts_kind_check;
+alter table public.accounts add constraint accounts_kind_check
+  check (kind in ('bank','cash','card','savings','meal','invest'));
+
+-- Valor global de uma conta numa data (normalmente o último dia do mês).
+-- O ganho é este valor menos o que lá foi posto até essa data (saldo inicial + reforços − levantamentos).
+create table if not exists public.valuations (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  account_id  uuid not null references public.accounts(id) on delete cascade,
+  date        date not null,
+  value       bigint not null,                 -- cêntimos
+  created_at  timestamptz not null default now(),
+  constraint valuations_one_per_day unique (account_id, date)
+);
+alter table public.valuations enable row level security;
+drop policy if exists "own rows" on public.valuations;
+create policy "own rows" on public.valuations for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid())
+              and exists (select 1 from public.accounts a where a.id = account_id and a.user_id = (select auth.uid())));
+
+-- Regras de importação podem transformar um movimento numa transferência para/de outra conta tua
+alter table public.import_rules add column if not exists transfer_account_id uuid references public.accounts(id) on delete set null;
+
+create or replace function public.check_entity_owner() returns trigger
+language plpgsql security invoker as $$
+begin
+  if (new.entity_id is not null and not exists (select 1 from public.entities where id = new.entity_id and user_id = new.user_id))
+  then raise exception 'Referência inválida';
+  end if;
+  -- o campo transfer_account_id só existe nas regras: só é lido quando o gatilho corre nessa tabela
+  if tg_table_name = 'import_rules' then
+    if new.transfer_account_id is not null
+       and not exists (select 1 from public.accounts where id = new.transfer_account_id and user_id = new.user_id)
+    then raise exception 'Referência inválida';
+    end if;
+  end if;
+  return new;
+end $$;
+
+-- =====================================================================
+-- PESSOAS DE FORA (v13): dividir despesas com quem não usa a aplicação
+-- =====================================================================
+-- A pessoa é uma entidade tua (só tu a vês). Cada linha mexe no que essa pessoa te deve:
+--   kind = 'share'   : a parte dela numa despesa que pagaste (amount > 0: fica a dever-te)
+--   kind = 'payment' : um acerto (amount < 0: pagou-te; amount > 0: pagaste-lhe tu)
+-- Saldo com a pessoa = soma de amount (> 0: deve-te; < 0: deves-lhe).
+create table if not exists public.entity_shares (
+  id             uuid primary key default gen_random_uuid(),
+  user_id        uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  entity_id      uuid not null references public.entities(id) on delete cascade,
+  transaction_id uuid references public.transactions(id) on delete cascade,
+  kind           text not null check (kind in ('share','payment')),
+  amount         bigint not null check (amount <> 0),   -- cêntimos, com sinal
+  date           date not null default current_date,
+  created_at     timestamptz not null default now()
+);
+create index if not exists entity_shares_tx on public.entity_shares (transaction_id);
+create index if not exists entity_shares_entity on public.entity_shares (entity_id);
+
+alter table public.entity_shares enable row level security;
+drop policy if exists "own rows" on public.entity_shares;
+create policy "own rows" on public.entity_shares for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid())
+              and exists (select 1 from public.entities e where e.id = entity_id and e.user_id = (select auth.uid()))
+              and (transaction_id is null or exists (select 1 from public.transactions t where t.id = transaction_id and t.user_id = (select auth.uid()))));
+
+-- Regras de importação: "este movimento é um acerto com a pessoa da regra" (ex.: MB WAY do Rui)
+alter table public.import_rules add column if not exists settles boolean not null default false;
+
+-- =====================================================================
+-- LISTA DE COMPRAS (v14): listas partilhadas com as pessoas da casa
+-- =====================================================================
+-- Uma lista pertence a quem a criou e é vista e editada por essa pessoa e por quem está ligado a ela
+-- (as pessoas da casa, em Partilhado). Os artigos seguem a lista.
+create table if not exists public.shopping_lists (
+  id         uuid primary key default gen_random_uuid(),
+  owner      uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name       text not null check (char_length(name) between 1 and 40),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.shopping_items (
+  id         uuid primary key default gen_random_uuid(),
+  list_id    uuid not null references public.shopping_lists(id) on delete cascade,
+  name       text not null check (char_length(name) between 1 and 80),
+  qty        text not null default '' check (char_length(qty) <= 20),
+  section    text not null default '' check (char_length(section) <= 30),
+  checked    boolean not null default false,
+  checked_by uuid references auth.users(id) on delete set null,
+  checked_at timestamptz,
+  cleared    boolean not null default false,       -- já comprado e tirado da lista (fica para sugestões)
+  added_by   uuid default auth.uid() references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists shopping_items_list on public.shopping_items (list_id);
+
+create or replace function public.can_use_list(l uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.shopping_lists s
+                 where s.id = l and (s.owner = auth.uid() or public.is_connected(auth.uid(), s.owner)));
+$$;
+
+alter table public.shopping_lists enable row level security;
+drop policy if exists "owner or household reads" on public.shopping_lists;
+create policy "owner or household reads" on public.shopping_lists for select to authenticated
+  using (owner = (select auth.uid()) or public.is_connected((select auth.uid()), owner));
+drop policy if exists "owner creates" on public.shopping_lists;
+create policy "owner creates" on public.shopping_lists for insert to authenticated
+  with check (owner = (select auth.uid()));
+drop policy if exists "owner or household renames" on public.shopping_lists;
+create policy "owner or household renames" on public.shopping_lists for update to authenticated
+  using (owner = (select auth.uid()) or public.is_connected((select auth.uid()), owner))
+  with check (owner = (select auth.uid()) or public.is_connected((select auth.uid()), owner));
+drop policy if exists "owner deletes" on public.shopping_lists;
+create policy "owner deletes" on public.shopping_lists for delete to authenticated
+  using (owner = (select auth.uid()));
+-- o dono de uma lista não muda
+revoke update on public.shopping_lists from authenticated;
+grant update (name) on public.shopping_lists to authenticated;
+
+alter table public.shopping_items enable row level security;
+drop policy if exists "list members" on public.shopping_items;
+create policy "list members" on public.shopping_items for all to authenticated
+  using (public.can_use_list(list_id))
+  with check (public.can_use_list(list_id));
+
 -- ---------------------------------------------------------------------
 -- Sincronização em tempo real entre telemóvel e computador
 -- ---------------------------------------------------------------------
 do $$
 declare t text;
 begin
-  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits'] loop
+  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits','import_rules','entities','valuations','entity_shares','shopping_lists','shopping_items'] loop
     if not exists (select 1 from pg_publication_tables
                    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
       execute format('alter publication supabase_realtime add table public.%I', t);
