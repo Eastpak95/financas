@@ -1,6 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-const VERSION = '14';
+const VERSION = '15';
 import { TEMPLATES, detectTemplate, matchRule, suggestPattern, niceName, importKey, norm } from './bancos.js';
 
 /* =================== utilitários =================== */
@@ -98,7 +98,7 @@ const TS = {splits:'splits', conns:'connections'};
 const TT = {...T, ...TS, rules:'import_rules', ents:'entities', vals:'valuations', esh:'entity_shares', lists:'shopping_lists', items:'shopping_items'};
 
 /* =================== estado =================== */
-const S = {accounts:{}, categories:{}, recurring:{}, txs:{}, splits:{}, conns:{}, people:{}, shareOk:true, rules:{}, rulesOk:true, ents:{}, entsOk:true, vals:{}, valsOk:true, esh:{}, eshOk:true, lists:{}, items:{}, shopOk:true, year:new Date().getFullYear(), entType:'expense', entCat:'', month: monthKey(today()), f:{q:'', acc:'', cat:'', type:''}, state:'loading', name:'', email:''};
+const S = {accounts:{}, categories:{}, recurring:{}, txs:{}, splits:{}, conns:{}, people:{}, shareOk:true, rules:{}, rulesOk:true, ents:{}, entsOk:true, vals:{}, valsOk:true, esh:{}, eshOk:true, lists:{}, items:{}, shopOk:true, recSplitOk:true, year:new Date().getFullYear(), entType:'expense', entCat:'', month: monthKey(today()), f:{q:'', acc:'', cat:'', type:''}, state:'loading', name:'', email:''};
 let sb = null, uid = null, channel = null, chartRO = null, lastLoad = 0, installEvt = null, noIconCol = false;
 const recovering = location.hash.includes('type=recovery');
 const appUrl = location.origin + location.pathname;
@@ -144,6 +144,14 @@ const myShare = t => {
   const s = splitOfTx(t), hh = s && s.kind === 'expense' && s.creditor === uid ? s.amount : 0;
   return Math.max(0, t.amount - hh - (ESH_TX.get(t.id) || 0));
 };
+// Partes de um fixo dividido, para um valor (o do mês pode ser diferente do habitual: as partes acompanham).
+function recParts(r, amount = r.amount){
+  if (r.type !== 'expense') return {hh:0, ext:[], mine:amount};
+  const hh = r.split_with && r.split_pct != null ? Math.round(amount * (100 - Number(r.split_pct)) / 100) : 0;
+  const ext = (Array.isArray(r.ext_shares) ? r.ext_shares : []).filter(x => x && x.entity_id && x.amount > 0).map(x => ({entity_id:x.entity_id, amount: r.amount ? Math.round(x.amount * amount / r.amount) : x.amount}));
+  return {hh, ext, mine: amount - hh - ext.reduce((s, x) => s + x.amount, 0)};
+}
+const recNames = r => [...(r.type === 'expense' && r.split_with ? [personFirst(r.split_with)] : []), ...recParts(r).ext.map(x => entName(x.entity_id) || 'alguém')];
 const andList = a => a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1];
 // Nomes com quem um movimento foi dividido (casa e de fora)
 const splitNames = t => { const s = splitOfTx(t), out = []; if (s && s.kind === 'expense' && s.creditor === uid) out.push(personFirst(s.debtor)); for (const x of extOf(t.id)) out.push(entName(x.entity_id) || 'alguém'); return out; };
@@ -204,7 +212,10 @@ async function fetchAll(table){
 async function loadAll(){
   const res = await Promise.all(Object.values(T).map(fetchAll));
   Object.keys(T).forEach((k, i) => { S[k] = Object.fromEntries(res[i].map(r => [r.id, r])); });
-  await Promise.all([loadShared(), loadRules(), loadEnts(), loadVals(), loadEsh(), loadShop()]);
+  await Promise.all([loadShared(), loadRules(), loadEnts(), loadVals(), loadEsh(), loadShop(), (async () => {
+    // fixos divididos: só se a base de dados já tiver as colunas (v15)
+    const {error} = await sb.from('recurring').select('ext_shares').limit(1); S.recSplitOk = !error;
+  })()]);
   indexEsh();
   lastLoad = Date.now();
 }
@@ -441,7 +452,7 @@ function vInicio(m){
   ${outdated.length ? `<section class="card pend" style="margin-top:12px"><div class="hd"><div><h2>Valor dos investimentos</h2><p class="csub">Regista quanto valiam a ${esc(shortDate(lastDayPrevMonth()))}, para veres o ganho ou a perda do mês.</p></div><a class="link" href="#investimentos">Ver investimentos</a></div>
    <div class="fbtn" style="justify-content:flex-start;margin:0">${outdated.map(a => `<button class="btn sm pri" data-act="newval" data-id="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div></section>` : ''}
   ${pend.length ? `<section class="card pend" style="margin-top:12px"><div class="hd"><div><h2>Por confirmar <span class="badge">${pend.length}</span></h2><p class="csub">Movimentos fixos cuja data já chegou. Confirma o valor ou salta.</p></div><button class="btn sm pri" data-act="penall">Confirmar ${pend.length === 1 ? '' : 'todos'}</button></div>
-   ${pend.map((p, i) => `<div class="prow">${dot(catOf(p.r.category_id).color)}<span class="t"><strong style="font-weight:400">${esc(p.r.name)}</strong><span>${esc(shortDate(p.date))}, ${esc(accName(p.r.account_id))}</span></span>
+   ${pend.map((p, i) => `<div class="prow">${dot(catOf(p.r.category_id).color)}<span class="t"><strong style="font-weight:400">${esc(p.r.name)}</strong><span>${esc(shortDate(p.date))}, ${esc(accName(p.r.account_id))}${recNames(p.r).length ? `, dividido com ${esc(andList(recNames(p.r)))}` : ''}</span></span>
    <span class="acts"><input id="pa${i}" inputmode="decimal" value="${esc(toInput(p.r.amount))}" aria-label="Valor de ${esc(p.r.name)}"><button class="btn sm" data-act="penok" data-i="${i}">Confirmar</button><button class="btn sm dng" data-act="penskip" data-i="${i}">Saltar</button></span></div>`).join('')}</section>` : ''}
   <div class="grid g2">
    <section class="card"><h2>Para onde foi o dinheiro</h2><p class="csub">Despesas de ${esc(monthName(S.month))} por categoria</p>
@@ -651,10 +662,10 @@ function vContas(m){
 
 function vRec(m){
   const list = Object.values(S.recurring).sort((a, b) => (a.next_date || '').localeCompare(b.next_date || ''));
-  let monthly = 0; for (const r of list) if (!r.paused) { const f = r.freq === 'weekly' ? 52 / 12 : r.freq === 'yearly' ? 1 / 12 : 1; monthly += (r.type === 'income' ? 1 : -1) * r.amount * f; }
+  let monthly = 0; for (const r of list) if (!r.paused) { const f = r.freq === 'weekly' ? 52 / 12 : r.freq === 'yearly' ? 1 / 12 : 1; monthly += (r.type === 'income' ? r.amount : -recParts(r).mine) * f; }
   m.innerHTML = `<div class="top"><div><h1>Movimentos fixos</h1><p class="sub">Renda, salário, subscrições. Quando chega a data, aparecem no Resumo para confirmares.</p></div><button class="btn pri" data-act="newrec">${svg('plus')}Novo fixo</button></div>
-  ${list.length ? `<section class="card"><div class="hd"><div><h2>Fixos ativos e em pausa</h2><p class="csub">Efeito médio por mês: <span class="num" style="color:var(--ink)">${monthly > 0 ? '+' : ''}${esc(fmt(Math.round(monthly)))}</span></p></div></div>
-  <div class="rows">${list.map(r => `<button class="r" data-act="editrec" data-id="${esc(r.id)}">${dot(catOf(r.category_id).color)}<span class="t"><strong>${esc(r.name)}</strong><span>${r.paused ? 'Em pausa' : `${esc(FREQ[r.freq])}, o próximo a ${esc(shortDate(r.next_date))}`}</span></span><span class="amt ${r.type === 'income' ? 'in' : ''}">${r.type === 'income' ? '+' : '−'}${esc(fmt(r.amount))}</span></button>`).join('')}</div></section>`
+  ${list.length ? `<section class="card"><div class="hd"><div><h2>Fixos ativos e em pausa</h2><p class="csub">Efeito médio por mês (só a tua parte nos divididos): <span class="num" style="color:var(--ink)">${monthly > 0 ? '+' : ''}${esc(fmt(Math.round(monthly)))}</span></p></div></div>
+  <div class="rows">${list.map(r => `<button class="r" data-act="editrec" data-id="${esc(r.id)}">${dot(catOf(r.category_id).color)}<span class="t"><strong>${esc(r.name)}</strong><span>${r.paused ? 'Em pausa' : `${esc(FREQ[r.freq])}, o próximo a ${esc(shortDate(r.next_date))}`}${recNames(r).length ? `, dividido com ${esc(andList(recNames(r)))}` : ''}</span></span><span class="amt ${r.type === 'income' ? 'in' : ''}">${r.type === 'income' ? '+' : '−'}${esc(fmt(r.amount))}${recNames(r).length ? `<small>a tua parte ${esc(fmt(recParts(r).mine))}</small>` : ''}</span></button>`).join('')}</div></section>`
   : `<div class="card empty" style="padding:14px 16px">Ainda não tens movimentos fixos. Começa pela renda ou pelo salário.</div>`}`;
 }
 
@@ -1792,6 +1803,54 @@ function catSheet(id, typeNew){
   });
 }
 
+// Bloco "Dividir" do formulário dos fixos (mesma ideia do das despesas normais).
+function recSplitHtml(r){
+  if (!S.recSplitOk) return '';
+  const fr = friends(), canExt = S.eshOk && S.entsOk;
+  if (!fr.length && !canExt) return '';
+  const curWith = r?.split_with || '', curPct = r?.split_pct != null ? Number(r.split_pct) : 50;
+  const ext = r ? recParts(r).ext : [];
+  const has = !!curWith || ext.length > 0;
+  const xrow = (name = '', amt = '') => `<div class="xrow"><input name="xn" list="entDL" maxlength="60" autocomplete="off" placeholder="Nome, ex.: Rui" value="${esc(name)}" aria-label="Pessoa"><input name="xa" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${esc(amt)}" aria-label="Parte dessa pessoa (€)"><button type="button" class="btn sm dng" data-x="del" aria-label="Tirar esta pessoa">×</button></div>`;
+  return `<div class="for-expense">
+   <button type="button" class="btn sm" id="spOpen" ${has ? 'hidden' : ''} style="margin:-4px 0 12px">Dividir este fixo</button>
+   <div class="splitbox" id="spBox" ${has ? '' : 'hidden'}>
+    ${fr.length ? `<div class="fl2"><label class="fl">Com alguém da casa<select name="with"><option value="">Ninguém</option>${fr.concat(curWith && !fr.includes(curWith) ? [curWith] : []).map(p => `<option value="${esc(p)}" ${p === curWith ? 'selected' : ''}>${esc(personName(p))}</option>`).join('')}</select></label>
+    <label class="fl sp">A minha parte (%)<input name="pct" inputmode="decimal" autocomplete="off" value="${esc(String(curPct).replace('.', ','))}"></label></div>` : ''}
+    ${canExt ? `<div class="fl" style="margin-bottom:4px">Pessoas de fora, que te pagam a parte delas</div>
+    <div id="xrows">${ext.map(x => xrow(entName(x.entity_id), toInput(x.amount))).join('')}</div>
+    <div class="fbtn" style="justify-content:flex-start;margin:0 0 8px"><button type="button" class="btn sm" data-x="add">+ Pessoa</button><button type="button" class="btn sm" data-x="equal">Partes iguais</button></div>` : ''}
+    <p class="note" id="spInfo" style="margin:0 0 12px">Quando confirmares o fixo, a divisão é criada para esse mês. Se o valor desse mês for outro, as partes ajustam-se na mesma proporção.</p></div></div>`;
+}
+function splitBoxLogic(sh, f){
+  const xrow = () => `<div class="xrow"><input name="xn" list="entDL" maxlength="60" autocomplete="off" placeholder="Nome, ex.: Rui" aria-label="Pessoa"><input name="xa" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-label="Parte dessa pessoa (€)"><button type="button" class="btn sm dng" data-x="del" aria-label="Tirar esta pessoa">×</button></div>`;
+  const pctVal = () => { const v = Number(String(f.pct?.value || '').replace(',', '.')); return isFinite(v) ? v : NaN; };
+  const rows = () => [...sh.querySelectorAll('.xrow')].map(r => ({name:r.querySelector('[name=xn]').value.trim(), amt:parseAmount(r.querySelector('[name=xa]').value), raw:r.querySelector('[name=xa]').value.trim()})).filter(x => x.name || x.raw);
+  const sync = () => { if (f.with) f.dataset.split = f.with.value ? '1' : ''; };
+  sync(); f.addEventListener('change', sync);
+  f.addEventListener('click', e => {
+    if (e.target.id === 'spOpen') { e.target.hidden = true; sh.querySelector('#spBox').hidden = false; if (!sh.querySelector('.xrow') && sh.querySelector('#xrows')) sh.querySelector('#xrows').insertAdjacentHTML('beforeend', xrow()); return; }
+    const x = e.target.closest('[data-x]'); if (!x) return;
+    if (x.dataset.x === 'add') sh.querySelector('#xrows').insertAdjacentHTML('beforeend', xrow());
+    if (x.dataset.x === 'del') x.closest('.xrow').remove();
+    if (x.dataset.x === 'equal') {
+      const amount = parseAmount(f.amount.value); if (!(amount > 0)) { sh.querySelector('#ferr').textContent = 'Escreve primeiro o valor.'; return; }
+      if (!sh.querySelector('.xrow')) sh.querySelector('#xrows').insertAdjacentHTML('beforeend', xrow());
+      const rs = [...sh.querySelectorAll('.xrow')], n = rs.length + 1 + (f.with?.value ? 1 : 0), each = Math.round(amount / n);
+      rs.forEach(r => { r.querySelector('[name=xa]').value = toInput(each); });
+      if (f.with?.value) f.pct.value = String(Math.round((1 - each / amount) * 1000) / 10).replace('.', ',');
+    }
+  });
+  return {validate(){
+    const amount = parseAmount(f.amount.value), withP = f.with?.value || '', pct = pctVal(), ext = rows();
+    if (withP && !(pct >= 0 && pct < 100)) return {ok:false, msg:'A tua parte tem de ser entre 0% e 99%.'};
+    for (const x of ext) { if (!x.name) return {ok:false, msg:'Falta o nome de uma das pessoas de fora.'}; if (!(x.amt > 0)) return {ok:false, msg:`Escreve a parte de ${x.name}, por exemplo 4,00.`}; }
+    const hh = withP ? Math.round(amount * (100 - pct) / 100) : 0;
+    if (amount - hh - ext.reduce((s, x) => s + x.amt, 0) < 0) return {ok:false, msg:'As partes dos outros passam o valor total.'};
+    return {ok:true, withP, pct, ext};
+  }};
+}
+
 function recSheet(id){
   const r = id ? S.recurring[id] : null, type = r?.type || 'expense';
   openSheet(`<h2>${r ? 'Editar movimento fixo' : 'Novo movimento fixo'}</h2>
@@ -1801,6 +1860,7 @@ function recSheet(id){
    <label class="fl">Valor (€)<input name="amount" inputmode="decimal" placeholder="0,00" autocomplete="off" value="${r ? esc(toInput(r.amount)) : ''}"></label></div>
    ${S.entsOk ? `<label class="fl">Entidade<input name="ent" list="entDL" maxlength="60" autocomplete="off" placeholder="Opcional, ex.: Senhorio, Netflix" value="${esc(entName(r?.entity_id))}"></label>${entDatalist()}` : ''}
    ${catChips('expense', type === 'expense' ? r?.category_id : null)}${catChips('income', type === 'income' ? r?.category_id : null)}
+   ${recSplitHtml(r)}
    <div class="fl2"><label class="fl">Conta<select name="acc">${accOpts(r?.account_id)}</select></label>
    <label class="fl">Repete<select name="freq">${Object.entries(FREQ).map(([k, v]) => `<option value="${k}" ${(r?.freq || 'monthly') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
    <label class="fl">Próxima vez<input type="date" name="next" required value="${esc(r?.next_date || today())}"></label>
@@ -1808,6 +1868,7 @@ function recSheet(id){
    <div class="err" id="ferr"></div>${fbtns(r && 'delrec', id)}
   </form>`, sh => {
     const f = sh.querySelector('#rf');
+    const sp = splitBoxLogic(sh, f);
     f.addEventListener('change', e => { if (e.target.name === 'type') f.dataset.type = e.target.value; });
     f.addEventListener('submit', e => {
       e.preventDefault();
@@ -1815,9 +1876,19 @@ function recSheet(id){
       if (!(amount > 0)) { err.textContent = 'Escreve o valor, por exemplo 650,00.'; return; }
       const c = f.querySelector(`input[name=cat_${type}]:checked`); if (!c) { err.textContent = 'Escolhe a categoria.'; return; }
       if (!f.acc.value) { err.textContent = 'Escolhe a conta.'; return; }
+      const v = type === 'expense' ? sp.validate() : {ok:true, withP:'', ext:[]};
+      if (!v.ok) { err.textContent = v.msg; return; }
       const next = f.next.value;
       const row = {name:f.name.value.trim(), type, amount, category_id:c.value, account_id:f.acc.value, freq:f.freq.value, day:Number(next.slice(8, 10)), next_date:next, paused:!!f.paused?.checked};
-      save(async () => { if (S.entsOk) row.entity_id = await ensureEntity(f.ent?.value, row.category_id); return id ? upd('recurring', id, row) : ins('recurring', row); }, err);
+      if (S.recSplitOk) { row.split_with = v.withP || null; row.split_pct = v.withP ? v.pct : null; }
+      save(async () => {
+        if (S.entsOk) row.entity_id = await ensureEntity(f.ent?.value, row.category_id);
+        if (S.recSplitOk) {
+          const idOf = v.ext.length ? await ensureEntities(v.ext.map(x => ({name:x.name}))) : null;
+          row.ext_shares = v.ext.map(x => ({entity_id:idOf(x.name), amount:x.amt}));
+        }
+        return id ? upd('recurring', id, row) : ins('recurring', row);
+      }, err);
     });
   });
 }
@@ -1910,6 +1981,22 @@ function settleTxSheet(id){
   <p class="csub">${t.type === 'settle_in' ? 'Dinheiro recebido' : 'Dinheiro pago'}: ${esc(fmt(t.amount))}, ${esc(dayLabel(t.date))}, na conta ${esc(accName(t.account_id))}.${s ? '' : ' O acerto partilhado já foi apagado.'}</p>
   <p class="note">Apagar aqui só tira o movimento da tua conta. ${s && s.created_by === uid ? 'Para anular o acerto com a outra pessoa, apaga-o na página Partilhado.' : ''}</p>
   <div class="fbtn"><button type="button" class="btn dng" data-act="deltx" data-id="${esc(id)}">Apagar movimento</button><button type="button" class="btn" data-act="close">Fechar</button></div>`);
+}
+
+// Ao confirmar um fixo dividido, cria a divisão desse mês (com quem é da casa e com pessoas de fora).
+async function launchSplit(r, t){
+  const parts = recParts(r, t.amount);
+  if (parts.hh > 0 && S.shareOk && friends().includes(r.split_with)) {
+    const c = catOf(t.category_id);
+    const s = await ins('splits', {kind:'expense', creditor:uid, debtor:r.split_with, amount:parts.hh, total:t.amount, description:(entName(t.entity_id) || r.name).slice(0, 120), category_name:c.name.slice(0, 40), category_color:c.color, date:t.date});
+    await upd('txs', t.id, {split_id:s.id});
+  }
+  const ext = parts.ext.filter(x => S.ents[x.entity_id]);
+  if (ext.length && S.eshOk) {
+    const {data, error} = await sb.from('entity_shares').insert(ext.map(x => ({entity_id:x.entity_id, transaction_id:t.id, kind:'share', amount:x.amount, date:t.date}))).select();
+    if (error) throw error;
+    for (const x of data) S.esh[x.id] = x;
+  }
 }
 
 // Telemóvel: os separadores que não cabem na barra de baixo
@@ -2083,7 +2170,7 @@ document.addEventListener('click', async e => {
           if (!(vals[k] > 0)) { toast(`Valor inválido em ${p.r.name}`); continue; }
           const {data, error} = await sb.from('transactions').upsert({type:p.r.type, amount:vals[k], account_id:p.r.account_id, category_id:p.r.category_id, date:p.date, note:p.r.name, recurring_id:p.r.id, ...(S.entsOk ? {entity_id:p.r.entity_id || null} : {})}, {onConflict:'recurring_id,date', ignoreDuplicates:true}).select();
           if (error) throw error;
-          for (const t of data || []) S.txs[t.id] = t;
+          for (const t of data || []) { S.txs[t.id] = t; await launchSplit(p.r, t); }
         }
         const r = S.recurring[p.r.id], nd = nextOcc(r, p.date);
         if (nd > r.next_date) await upd('recurring', r.id, {next_date:nd});

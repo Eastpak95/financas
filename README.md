@@ -33,6 +33,10 @@ Para dividir uma despesa com amigos que não usam a aplicação (por exemplo um 
 
 Estas pessoas são entidades tuas: só tu as vês. Também funciona ao contrário ("Paguei").
 
+Os **movimentos fixos** também se podem dividir (botão **Dividir este fixo**): com alguém da casa em percentagem
+(por exemplo a renda a meias) e com pessoas de fora em valor (por exemplo o Spotify). A divisão é criada sempre
+que confirmas o fixo; se o valor desse mês for diferente, as partes ajustam-se na mesma proporção.
+
 ## Entidades
 
 Cada movimento pode ter uma **entidade**: onde compraste ou de quem recebeste (Continente, Pingo Doce, a tua
@@ -154,6 +158,10 @@ Assim, os links dos emails de confirmação e de recuperação da palavra-passe 
 ---
 
 ## Atualizar a aplicação
+
+**Para a versão 15 (fixos divididos):** volta a correr o `supabase/schema.sql` no SQL Editor do Supabase (não
+apaga nada; corrige também o erro ao gravar movimentos fixos). No GitHub carrega `app.js`, `sw.js`, `README.md`
+e `supabase/schema.sql`.
 
 **Para a versão 14 (lista de compras):** volta a correr o `supabase/schema.sql` no SQL Editor do Supabase (não
 apaga nada). No GitHub carrega `app.js`, `styles.css`, `sw.js`, `README.md` e `supabase/schema.sql`.

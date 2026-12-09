@@ -399,9 +399,12 @@ begin
   if (new.entity_id is not null and not exists (select 1 from public.entities where id = new.entity_id and user_id = new.user_id))
   then raise exception 'Referência inválida';
   end if;
-  if tg_table_name = 'import_rules' and new.transfer_account_id is not null
-     and not exists (select 1 from public.accounts where id = new.transfer_account_id and user_id = new.user_id)
-  then raise exception 'Referência inválida';
+  -- o campo transfer_account_id só existe nas regras: só é lido quando o gatilho corre nessa tabela
+  if tg_table_name = 'import_rules' then
+    if new.transfer_account_id is not null
+       and not exists (select 1 from public.accounts where id = new.transfer_account_id and user_id = new.user_id)
+    then raise exception 'Referência inválida';
+    end if;
   end if;
   return new;
 end $$;
@@ -493,6 +496,13 @@ drop policy if exists "list members" on public.shopping_items;
 create policy "list members" on public.shopping_items for all to authenticated
   using (public.can_use_list(list_id))
   with check (public.can_use_list(list_id));
+
+-- =====================================================================
+-- FIXOS DIVIDIDOS (v15): a divisão é criada sempre que o fixo é confirmado
+-- =====================================================================
+alter table public.recurring add column if not exists split_with uuid references auth.users(id) on delete set null;   -- alguém da casa
+alter table public.recurring add column if not exists split_pct numeric(5,2) check (split_pct is null or (split_pct >= 0 and split_pct < 100));  -- a minha parte (%)
+alter table public.recurring add column if not exists ext_shares jsonb not null default '[]'::jsonb;   -- pessoas de fora: [{"entity_id":…, "amount": cêntimos}]
 
 -- ---------------------------------------------------------------------
 -- Sincronização em tempo real entre telemóvel e computador
