@@ -159,6 +159,10 @@ Assim, os links dos emails de confirmação e de recuperação da palavra-passe 
 
 ## Atualizar a aplicação
 
+**Para a versão 16 (novas frequências nos fixos):** volta a correr o `supabase/schema.sql` no SQL Editor do
+Supabase (não apaga nada; passa a aceitar Quinzenal, Trimestral e Semestral). No GitHub carrega `app.js`, `sw.js`,
+`README.md` e `supabase/schema.sql`.
+
 **Para a versão 15 (fixos divididos):** volta a correr o `supabase/schema.sql` no SQL Editor do Supabase (não
 apaga nada; corrige também o erro ao gravar movimentos fixos). No GitHub carrega `app.js`, `sw.js`, `README.md`
 e `supabase/schema.sql`.

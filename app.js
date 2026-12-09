@@ -1,6 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-const VERSION = '15';
+const VERSION = '16';
 import { TEMPLATES, detectTemplate, matchRule, suggestPattern, niceName, importKey, norm } from './bancos.js';
 
 /* =================== utilitários =================== */
@@ -90,7 +90,9 @@ const DEFAULT_CATS = [
   ['Salário','income','briefcase','#4FB39A'],['Trabalho extra','income','spark','#F5B841'],['Reembolsos','income','undo','#6FA8DC'],['Outras receitas','income','coins','#C98B5E']
 ];
 const KINDS = {bank:'Conta bancária', cash:'Dinheiro', card:'Cartão de crédito', savings:'Poupança', meal:'Cartão refeição', invest:'Investimento (XTB, aforro…)'};
-const FREQ = {monthly:'Todos os meses', weekly:'Todas as semanas', yearly:'Todos os anos'};
+const FREQ = {weekly:'Todas as semanas', biweekly:'Quinzenal (de 2 em 2 semanas)', monthly:'Todos os meses', quarterly:'Trimestral (de 3 em 3 meses)', semiannual:'Semestral (de 6 em 6 meses)', yearly:'Todos os anos'};
+// Quantas vezes por mês, em média (para o efeito mensal dos fixos)
+const PER_MONTH = {weekly:52 / 12, biweekly:26 / 12, monthly:1, quarterly:1 / 3, semiannual:1 / 6, yearly:1 / 12};
 const ROUTES = [['inicio','Início','home'],['movimentos','Movimentos','list'],['estatisticas','Estatísticas','chart'],['entidades','Entidades','tag'],['investimentos','Investimentos','trend'],['compras','Compras','cart'],['partilhado','Partilhado','users'],['recorrentes','Fixos','repeat'],['contas','Contas','card']];
 const MOBILE_NAV = ['inicio','movimentos','compras','partilhado'];
 const T = {accounts:'accounts', categories:'categories', recurring:'recurring', txs:'transactions'};
@@ -184,8 +186,10 @@ function monthTotals(mk){
 function nextOcc(r, from){
   const [y, m, d] = from.split('-').map(Number);
   if (r.freq === 'weekly') return iso(new Date(y, m-1, d+7));
-  if (r.freq === 'yearly') return clampDate(y+1, m, r.day || d);
-  return m === 12 ? clampDate(y+1, 1, r.day || d) : clampDate(y, m+1, r.day || d);
+  if (r.freq === 'biweekly') return iso(new Date(y, m-1, d+14));
+  const months = {quarterly:3, semiannual:6, yearly:12}[r.freq] || 1;
+  const t = (m - 1) + months, ny = y + Math.floor(t / 12), nm = t % 12 + 1;
+  return clampDate(ny, nm, r.day || d); // mantém o dia do mês (31 passa a 30 ou 28 quando o mês é mais curto)
 }
 function pending(){
   const done = new Set(Object.values(S.txs).filter(t => t.recurring_id).map(t => t.recurring_id + '|' + t.date));
@@ -451,9 +455,7 @@ function vInicio(m){
   </div>
   ${outdated.length ? `<section class="card pend" style="margin-top:12px"><div class="hd"><div><h2>Valor dos investimentos</h2><p class="csub">Regista quanto valiam a ${esc(shortDate(lastDayPrevMonth()))}, para veres o ganho ou a perda do mês.</p></div><a class="link" href="#investimentos">Ver investimentos</a></div>
    <div class="fbtn" style="justify-content:flex-start;margin:0">${outdated.map(a => `<button class="btn sm pri" data-act="newval" data-id="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div></section>` : ''}
-  ${pend.length ? `<section class="card pend" style="margin-top:12px"><div class="hd"><div><h2>Por confirmar <span class="badge">${pend.length}</span></h2><p class="csub">Movimentos fixos cuja data já chegou. Confirma o valor ou salta.</p></div><button class="btn sm pri" data-act="penall">Confirmar ${pend.length === 1 ? '' : 'todos'}</button></div>
-   ${pend.map((p, i) => `<div class="prow">${dot(catOf(p.r.category_id).color)}<span class="t"><strong style="font-weight:400">${esc(p.r.name)}</strong><span>${esc(shortDate(p.date))}, ${esc(accName(p.r.account_id))}${recNames(p.r).length ? `, dividido com ${esc(andList(recNames(p.r)))}` : ''}</span></span>
-   <span class="acts"><input id="pa${i}" inputmode="decimal" value="${esc(toInput(p.r.amount))}" aria-label="Valor de ${esc(p.r.name)}"><button class="btn sm" data-act="penok" data-i="${i}">Confirmar</button><button class="btn sm dng" data-act="penskip" data-i="${i}">Saltar</button></span></div>`).join('')}</section>` : ''}
+  ${pendHtml(pend)}
   <div class="grid g2">
    <section class="card"><h2>Para onde foi o dinheiro</h2><p class="csub">Despesas de ${esc(monthName(S.month))} por categoria</p>
     ${cats.length ? `<div class="bars">${cats.map(([id, v]) => { const c = catOf(id); return `<div class="bar"><div class="bh">${dot(c.color)}<span class="nm">${esc(c.name)}</span><b class="num" style="font-weight:400">${esc(fmt(v))}</b><small>${Math.round(v / exp * 100)}%</small></div><div class="tr"><i style="width:${(v / max * 100).toFixed(1)}%"></i></div></div>`; }).join('')}</div>` : `<div class="empty">Sem despesas neste mês.</div>`}
@@ -662,10 +664,12 @@ function vContas(m){
 
 function vRec(m){
   const list = Object.values(S.recurring).sort((a, b) => (a.next_date || '').localeCompare(b.next_date || ''));
-  let monthly = 0; for (const r of list) if (!r.paused) { const f = r.freq === 'weekly' ? 52 / 12 : r.freq === 'yearly' ? 1 / 12 : 1; monthly += (r.type === 'income' ? r.amount : -recParts(r).mine) * f; }
-  m.innerHTML = `<div class="top"><div><h1>Movimentos fixos</h1><p class="sub">Renda, salário, subscrições. Quando chega a data, aparecem no Resumo para confirmares.</p></div><button class="btn pri" data-act="newrec">${svg('plus')}Novo fixo</button></div>
+  let monthly = 0; for (const r of list) if (!r.paused) monthly += (r.type === 'income' ? r.amount : -recParts(r).mine) * (PER_MONTH[r.freq] || 1);
+  const pend = pending(), pendIds = new Set(pend.map(p => p.r.id));
+  m.innerHTML = `<div class="top"><div><h1>Movimentos fixos</h1><p class="sub">Renda, salário, subscrições. Quando chega a data, pedem confirmação aqui e no Início.</p></div><button class="btn pri" data-act="newrec">${svg('plus')}Novo fixo</button></div>
+  ${pend.length ? `<div style="margin:-12px 0 12px">${pendHtml(pend)}</div>` : ''}
   ${list.length ? `<section class="card"><div class="hd"><div><h2>Fixos ativos e em pausa</h2><p class="csub">Efeito médio por mês (só a tua parte nos divididos): <span class="num" style="color:var(--ink)">${monthly > 0 ? '+' : ''}${esc(fmt(Math.round(monthly)))}</span></p></div></div>
-  <div class="rows">${list.map(r => `<button class="r" data-act="editrec" data-id="${esc(r.id)}">${dot(catOf(r.category_id).color)}<span class="t"><strong>${esc(r.name)}</strong><span>${r.paused ? 'Em pausa' : `${esc(FREQ[r.freq])}, o próximo a ${esc(shortDate(r.next_date))}`}${recNames(r).length ? `, dividido com ${esc(andList(recNames(r)))}` : ''}</span></span><span class="amt ${r.type === 'income' ? 'in' : ''}">${r.type === 'income' ? '+' : '−'}${esc(fmt(r.amount))}${recNames(r).length ? `<small>a tua parte ${esc(fmt(recParts(r).mine))}</small>` : ''}</span></button>`).join('')}</div></section>`
+  <div class="rows">${list.map(r => `<button class="r" data-act="editrec" data-id="${esc(r.id)}">${dot(catOf(r.category_id).color)}<span class="t"><strong>${esc(r.name)}</strong>${pendIds.has(r.id) ? ' <span class="flag">por confirmar</span>' : ''}<span>${r.paused ? 'Em pausa' : `${esc(FREQ[r.freq])}, o próximo a ${esc(shortDate(r.next_date))}`}${recNames(r).length ? `, dividido com ${esc(andList(recNames(r)))}` : ''}</span></span><span class="amt ${r.type === 'income' ? 'in' : ''}">${r.type === 'income' ? '+' : '−'}${esc(fmt(r.amount))}${recNames(r).length ? `<small>a tua parte ${esc(fmt(recParts(r).mine))}</small>` : ''}</span></button>`).join('')}</div></section>`
   : `<div class="card empty" style="padding:14px 16px">Ainda não tens movimentos fixos. Começa pela renda ou pelo salário.</div>`}`;
 }
 
@@ -1981,6 +1985,13 @@ function settleTxSheet(id){
   <p class="csub">${t.type === 'settle_in' ? 'Dinheiro recebido' : 'Dinheiro pago'}: ${esc(fmt(t.amount))}, ${esc(dayLabel(t.date))}, na conta ${esc(accName(t.account_id))}.${s ? '' : ' O acerto partilhado já foi apagado.'}</p>
   <p class="note">Apagar aqui só tira o movimento da tua conta. ${s && s.created_by === uid ? 'Para anular o acerto com a outra pessoa, apaga-o na página Partilhado.' : ''}</p>
   <div class="fbtn"><button type="button" class="btn dng" data-act="deltx" data-id="${esc(id)}">Apagar movimento</button><button type="button" class="btn" data-act="close">Fechar</button></div>`);
+}
+
+// Bloco "Por confirmar": fixos cuja data já chegou (aparece no Início e em Fixos)
+function pendHtml(pend){
+  return pend.length ? `<section class="card pend" style="margin-top:12px"><div class="hd"><div><h2>Por confirmar <span class="badge">${pend.length}</span></h2><p class="csub">Movimentos fixos cuja data já chegou. Confirma o valor ou salta.</p></div><button class="btn sm pri" data-act="penall">Confirmar ${pend.length === 1 ? '' : 'todos'}</button></div>
+   ${pend.map((p, i) => `<div class="prow">${dot(catOf(p.r.category_id).color)}<span class="t"><strong style="font-weight:400">${esc(p.r.name)}</strong><span>${esc(shortDate(p.date))}, ${esc(accName(p.r.account_id))}${recNames(p.r).length ? `, dividido com ${esc(andList(recNames(p.r)))}` : ''}</span></span>
+   <span class="acts"><input id="pa${i}" inputmode="decimal" value="${esc(toInput(p.r.amount))}" aria-label="Valor de ${esc(p.r.name)}"><button class="btn sm" data-act="penok" data-i="${i}">Confirmar</button><button class="btn sm dng" data-act="penskip" data-i="${i}">Saltar</button></span></div>`).join('')}</section>` : '';
 }
 
 // Ao confirmar um fixo dividido, cria a divisão desse mês (com quem é da casa e com pessoas de fora).

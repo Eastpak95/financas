@@ -39,7 +39,7 @@ create table if not exists public.recurring (
   amount      bigint not null check (amount > 0), -- cêntimos
   category_id uuid references public.categories(id) on delete set null,
   account_id  uuid not null references public.accounts(id) on delete cascade,
-  freq        text not null default 'monthly' check (freq in ('monthly','weekly','yearly')),
+  freq        text not null default 'monthly',
   day         smallint not null check (day between 1 and 31),
   next_date   date not null,
   paused      boolean not null default false,
@@ -503,6 +503,13 @@ create policy "list members" on public.shopping_items for all to authenticated
 alter table public.recurring add column if not exists split_with uuid references auth.users(id) on delete set null;   -- alguém da casa
 alter table public.recurring add column if not exists split_pct numeric(5,2) check (split_pct is null or (split_pct >= 0 and split_pct < 100));  -- a minha parte (%)
 alter table public.recurring add column if not exists ext_shares jsonb not null default '[]'::jsonb;   -- pessoas de fora: [{"entity_id":…, "amount": cêntimos}]
+
+-- =====================================================================
+-- FREQUÊNCIAS (v16): quinzenal, trimestral e semestral
+-- =====================================================================
+alter table public.recurring drop constraint if exists recurring_freq_check;
+alter table public.recurring add constraint recurring_freq_check
+  check (freq in ('weekly','biweekly','monthly','quarterly','semiannual','yearly'));
 
 -- ---------------------------------------------------------------------
 -- Sincronização em tempo real entre telemóvel e computador
