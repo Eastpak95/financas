@@ -46,6 +46,18 @@ entidade patronal…). É diferente da categoria: o Continente e o Pingo Doce po
 - Tocando numa entidade, podes mudar o nome, a categoria habitual, **juntá-la a outra** (por exemplo
   "Continente Bom Dia" com "Continente") ou apagá-la. Ao juntar, os movimentos, fixos e regras passam para a outra.
 
+## Lista de compras
+
+O separador **Compras** tem uma lista partilhada com as pessoas da casa (as que estão ligadas a ti em Partilhado).
+
+- Escreve o artigo (e, se quiseres, a quantidade) e carrega em Enter. A secção do supermercado é sugerida
+  sozinha (frutas e legumes, laticínios, mercearia…) e podes mudá-la tocando no artigo.
+- No supermercado, cada um vai marcando o que apanha: os checks aparecem logo no telemóvel dos outros, com
+  o nome de quem apanhou, e o artigo passa para "No carrinho".
+- No fim, **Limpar os comprados** tira-os da lista; ficam como sugestões rápidas para a próxima vez.
+  **Registar a despesa** abre um movimento novo já com a categoria Supermercado.
+- Podes ter várias listas (por exemplo Supermercado e Farmácia). Só quem criou uma lista a pode apagar.
+
 ## Movimentos e estatísticas
 
 - **Movimentos** aparece em tabela (data, descrição, categoria, conta, valor), com ordenação por data ou valor.
@@ -142,6 +154,9 @@ Assim, os links dos emails de confirmação e de recuperação da palavra-passe 
 ---
 
 ## Atualizar a aplicação
+
+**Para a versão 14 (lista de compras):** volta a correr o `supabase/schema.sql` no SQL Editor do Supabase (não
+apaga nada). No GitHub carrega `app.js`, `styles.css`, `sw.js`, `README.md` e `supabase/schema.sql`.
 
 **Para a versão 13 (pessoas de fora):** volta a correr o `supabase/schema.sql` no SQL Editor do Supabase (não
 apaga nada). No GitHub carrega `app.js`, `styles.css`, `sw.js`, `README.md` e `supabase/schema.sql`.

@@ -1,6 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-const VERSION = '13';
+const VERSION = '14';
 import { TEMPLATES, detectTemplate, matchRule, suggestPattern, niceName, importKey, norm } from './bancos.js';
 
 /* =================== utilitários =================== */
@@ -91,14 +91,14 @@ const DEFAULT_CATS = [
 ];
 const KINDS = {bank:'Conta bancária', cash:'Dinheiro', card:'Cartão de crédito', savings:'Poupança', meal:'Cartão refeição', invest:'Investimento (XTB, aforro…)'};
 const FREQ = {monthly:'Todos os meses', weekly:'Todas as semanas', yearly:'Todos os anos'};
-const ROUTES = [['inicio','Início','home'],['movimentos','Movimentos','list'],['estatisticas','Estatísticas','chart'],['entidades','Entidades','tag'],['investimentos','Investimentos','trend'],['partilhado','Partilhado','users'],['recorrentes','Fixos','repeat'],['contas','Contas','card']];
-const MOBILE_NAV = ['inicio','movimentos','estatisticas','partilhado'];
+const ROUTES = [['inicio','Início','home'],['movimentos','Movimentos','list'],['estatisticas','Estatísticas','chart'],['entidades','Entidades','tag'],['investimentos','Investimentos','trend'],['compras','Compras','cart'],['partilhado','Partilhado','users'],['recorrentes','Fixos','repeat'],['contas','Contas','card']];
+const MOBILE_NAV = ['inicio','movimentos','compras','partilhado'];
 const T = {accounts:'accounts', categories:'categories', recurring:'recurring', txs:'transactions'};
 const TS = {splits:'splits', conns:'connections'};
-const TT = {...T, ...TS, rules:'import_rules', ents:'entities', vals:'valuations', esh:'entity_shares'};
+const TT = {...T, ...TS, rules:'import_rules', ents:'entities', vals:'valuations', esh:'entity_shares', lists:'shopping_lists', items:'shopping_items'};
 
 /* =================== estado =================== */
-const S = {accounts:{}, categories:{}, recurring:{}, txs:{}, splits:{}, conns:{}, people:{}, shareOk:true, rules:{}, rulesOk:true, ents:{}, entsOk:true, vals:{}, valsOk:true, esh:{}, eshOk:true, year:new Date().getFullYear(), entType:'expense', entCat:'', month: monthKey(today()), f:{q:'', acc:'', cat:'', type:''}, state:'loading', name:'', email:''};
+const S = {accounts:{}, categories:{}, recurring:{}, txs:{}, splits:{}, conns:{}, people:{}, shareOk:true, rules:{}, rulesOk:true, ents:{}, entsOk:true, vals:{}, valsOk:true, esh:{}, eshOk:true, lists:{}, items:{}, shopOk:true, year:new Date().getFullYear(), entType:'expense', entCat:'', month: monthKey(today()), f:{q:'', acc:'', cat:'', type:''}, state:'loading', name:'', email:''};
 let sb = null, uid = null, channel = null, chartRO = null, lastLoad = 0, installEvt = null, noIconCol = false;
 const recovering = location.hash.includes('type=recovery');
 const appUrl = location.origin + location.pathname;
@@ -204,7 +204,7 @@ async function fetchAll(table){
 async function loadAll(){
   const res = await Promise.all(Object.values(T).map(fetchAll));
   Object.keys(T).forEach((k, i) => { S[k] = Object.fromEntries(res[i].map(r => [r.id, r])); });
-  await Promise.all([loadShared(), loadRules(), loadEnts(), loadVals(), loadEsh()]);
+  await Promise.all([loadShared(), loadRules(), loadEnts(), loadVals(), loadEsh(), loadShop()]);
   indexEsh();
   lastLoad = Date.now();
 }
@@ -278,6 +278,12 @@ function subscribe(){
       else if (p.new?.id) S[k][p.new.id] = p.new;
       if (k === 'conns') try { await loadPeople(); } catch {}
       scheduleRender();
+    });
+  }
+  for (const [k, table] of [['lists','shopping_lists'],['items','shopping_items']]) {
+    channel.on('postgres_changes', {event:'*', schema:'public', table}, p => {
+      if (p.eventType === 'DELETE') { if (p.old?.id) delete S[k][p.old.id]; } else if (p.new?.id) S[k][p.new.id] = p.new;
+      if (route() === 'compras' || k === 'lists') scheduleRender();
     });
   }
   channel.on('postgres_changes', {event:'*', schema:'public', table:'entity_shares', filter:`user_id=eq.${uid}`}, p => {
@@ -370,9 +376,9 @@ function render(){
   indexEsh();
   if (S.state === 'loading') { m.innerHTML = `<div class="status">A carregar os teus dados…</div>`; return; }
   if (S.state === 'error') { m.innerHTML = `<div class="status"><p>Não foi possível carregar os dados.</p><button class="btn pri" data-act="reload">Tentar de novo</button></div>`; return; }
-  $('#fab').hidden = route() === 'importar';
+  $('#fab').hidden = route() === 'importar' || route() === 'compras';
   if (!accList(true).length) return renderWelcome(m);
-  ({inicio:vInicio, movimentos:vMov, estatisticas:vStats, entidades:vEnts, investimentos:vInv, partilhado:vPart, contas:vContas, recorrentes:vRec, importar:vImport})[route()](m);
+  ({inicio:vInicio, movimentos:vMov, compras:vShop, estatisticas:vStats, entidades:vEnts, investimentos:vInv, partilhado:vPart, contas:vContas, recorrentes:vRec, importar:vImport})[route()](m);
 }
 
 function renderWelcome(m){
@@ -686,6 +692,160 @@ function sharedRow(s){
     amt = fmt(s.amount); cls = 'tf';
   }
   return `<button class="r" data-act="splitrow" data-id="${esc(s.id)}">${dot(s.kind === 'expense' ? (s.category_color || SHARED_CAT.color) : '#B8BDC4')}<span class="t"><strong>${esc(title)}</strong><span>${esc(sub)}</span></span><span class="meta">${esc(shortDate(s.date))}</span><span class="amt ${cls}">${esc(amt)}</span></button>`;
+}
+
+/* =================== lista de compras =================== */
+// Secções do supermercado, pela ordem em que costumam aparecer; a secção é adivinhada pelo nome.
+const SECTIONS = ['Frutas e legumes','Padaria','Talho e peixaria','Charcutaria','Laticínios e ovos','Mercearia','Congelados','Bebidas','Limpeza','Higiene','Bebé e animais','Outros'];
+const SECTION_GUESS = [
+  ['Frutas e legumes', /banana|ma[cç][aã]|laranja|lim[aã]o|tomate|alface|cebola|alho|batata|cenoura|fruta|legume|p[eê]ra|uva|morango|courgette|pepino|pimento|br[oó]colo|espinafre|abacate|kiwi|melancia|mel[aã]o|ananas|cogumelo|salsa|coentro|abobora|ab[oó]bora|couve|nabo|manga/],
+  ['Padaria', /\bp[aã]o\b|p[aã]es|broa|tosta|croissant|bolo|baguete|regueifa|papo/],
+  ['Talho e peixaria', /frango|carne|peru|porco|vaca|bife|costeleta|picad[ao]|hamb[uú]rguer|salsicha|peixe|salm[aã]o|bacalhau|pescada|dourada|robalo|camar[aã]o|lula|polvo/],
+  ['Charcutaria', /fiambre|presunto|chouri[cç]o|salpic[aã]o|mortadela|paio|bacon/],
+  ['Laticínios e ovos', /leite|iogurte|queijo|manteiga|natas|ovo|requeij[aã]o|kefir|mozzarella/],
+  ['Congelados', /congelad|gelado|pizza|douradinho|ervilha/],
+  ['Bebidas', /[aá]gua|sumo|vinho|cerveja|refrigerante|coca|ice tea|cola\b|gin|whisky/],
+  ['Limpeza', /detergente|lix[ií]via|papel de cozinha|esponja|sacos? do lixo|amaciador|limpa|desengordurante|pastilhas/],
+  ['Higiene', /champ[oô]|shampoo|gel de banho|pasta de dentes|escova de dentes|papel higi[eé]nico|desodori[zs]ante|pens[oa]s|cotonete|l[aâ]mina|creme|sabonete|algod[aã]o/],
+  ['Bebé e animais', /fralda|toalhitas|papa|ra[cç][aã]o|areia|gato|c[aã]o\b/],
+  ['Mercearia', /arroz|massa|esparguete|farinha|a[cç][uú]car|\bsal\b|azeite|[oó]leo|feij[aã]o|gr[aã]o|atum|conserva|caf[eé]|ch[aá]\b|cereais|bolacha|molho|ketchup|maionese|mostarda|vinagre|mel\b|compota|chocolate|aveia|lentilha|polpa|tomate pelado|especiaria|caldo/]
+];
+const guessSection = name => { const n = String(name || '').toLowerCase(); return (SECTION_GUESS.find(([, re]) => re.test(n)) || ['Outros'])[0]; };
+
+async function loadShop(){
+  try {
+    const [l, i] = await Promise.all([fetchAll('shopping_lists'), fetchAll('shopping_items')]);
+    S.lists = Object.fromEntries(l.map(x => [x.id, x])); S.items = Object.fromEntries(i.map(x => [x.id, x])); S.shopOk = true;
+  } catch { S.lists = {}; S.items = {}; S.shopOk = false; }
+}
+const listsArr = () => Object.values(S.lists).sort(byCreated);
+function curList(){
+  let id = S.listId;
+  if (!id) try { id = localStorage.getItem('lista'); } catch {}
+  return S.lists[id] || listsArr()[0] || null;
+}
+const itemsOf = lid => Object.values(S.items).filter(i => i.list_id === lid && !i.cleared);
+const whoName = id => id === uid ? 'tu' : personFirst(id);
+
+function vShop(m){
+  const keep = {name:$('#addf [name=name]')?.value || '', qty:$('#addf [name=qty]')?.value || '', focus:document.activeElement?.closest?.('#addf') ? document.activeElement.name : ''};
+  vShopDraw(m);
+  const f = $('#addf'); if (!f) return;
+  f.name.value = keep.name; f.qty.value = keep.qty;
+  if (keep.focus) f[keep.focus]?.focus();
+}
+function vShopDraw(m){
+  if (!S.shopOk) { m.innerHTML = `<div class="top"><div><h1>Compras</h1></div></div><section class="card"><h2>Falta atualizar a base de dados</h2><p class="csub">Para usar a lista de compras, corre outra vez o ficheiro supabase/schema.sql no SQL Editor do Supabase. Não apaga nada.</p></section>`; return; }
+  const L = curList();
+  if (!L) {
+    m.innerHTML = `<div class="top"><div><h1>Compras</h1><p class="sub">Uma lista partilhada com a casa, para irem marcando à medida que apanham as coisas.</p></div></div>
+    <section class="card narrow"><h2>Criar a lista de compras</h2><p class="csub">As pessoas ligadas a ti em Partilhado vão ver e editar esta lista. Se alguém da casa já criou uma, aparece aqui sozinha.</p><button class="btn pri" data-act="newlist" data-name="Supermercado">${svg('plus')}Criar lista “Supermercado”</button></section>`;
+    return;
+  }
+  const items = itemsOf(L.id), todo = items.filter(i => !i.checked), done = items.filter(i => i.checked).sort((a, b) => String(b.checked_at || '').localeCompare(String(a.checked_at || '')));
+  const shared = L.owner !== uid ? `Lista de ${personFirst(L.owner)}, partilhada contigo.` : friends().length ? `Partilhada com ${andList(friends().map(personFirst))}.` : 'Só tu vês esta lista. Para a partilhar, liga-te às pessoas da casa em Partilhado.';
+  // sugestões: o que mais compram e não está na lista
+  const active = new Set(items.map(i => i.name.toLowerCase()));
+  const freq = {};
+  for (const i of Object.values(S.items)) if (i.list_id === L.id && (i.cleared || i.checked)) { const k = i.name.toLowerCase(); (freq[k] ||= {name:i.name, n:0}).n++; }
+  const sugg = Object.values(freq).filter(x => !active.has(x.name.toLowerCase())).sort((a, b) => b.n - a.n).slice(0, 12);
+  const groups = SECTIONS.map(sec => ({sec, items: todo.filter(i => (i.section || 'Outros') === sec).sort((a, b) => a.name.localeCompare(b.name, 'pt'))})).filter(g => g.items.length);
+  const lists = listsArr();
+  m.innerHTML = `<div class="top"><div><h1>Compras</h1><p class="sub">${esc(shared)}</p></div>
+   <div class="fbtn" style="margin:0">${lists.length > 1 ? `<select id="listSel" aria-label="Lista" class="pick">${lists.map(l => `<option value="${esc(l.id)}" ${l.id === L.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>` : ''}<button class="btn" data-act="listmenu">${lists.length > 1 ? 'Listas' : esc(L.name)}</button></div></div>
+  <form id="addf" class="card addbar" autocomplete="off">
+   <input name="name" maxlength="80" placeholder="Acrescentar, ex.: leite" aria-label="Artigo" list="shopDL" enterkeyhint="done">
+   <input name="qty" maxlength="20" placeholder="Qtd." aria-label="Quantidade" class="qty">
+   <button class="btn pri" aria-label="Acrescentar">${svg('plus')}<span class="hide-m">Acrescentar</span></button>
+   <datalist id="shopDL">${Object.values(freq).map(x => `<option value="${esc(x.name)}"></option>`).join('')}</datalist>
+  </form>
+  ${sugg.length ? `<div class="sugg" aria-label="Costumam comprar">${sugg.map(x => `<button class="chipbtn" data-act="quickadd" data-name="${esc(x.name)}">+ ${esc(x.name)}</button>`).join('')}</div>` : ''}
+  <section class="card shop">
+   <div class="hd"><h2>Por apanhar <span class="lbl" style="font-weight:400">${todo.length}</span></h2></div>
+   ${groups.length ? groups.map(g => `<div class="sec">${esc(g.sec)}</div>${g.items.map(shopRow).join('')}`).join('') : `<div class="empty">${done.length ? 'Já está tudo no carrinho.' : 'A lista está vazia. Acrescenta o que falta lá em casa.'}</div>`}
+  </section>
+  ${done.length ? `<section class="card shop" style="margin-top:12px"><div class="hd"><h2>No carrinho <span class="lbl" style="font-weight:400">${done.length}</span></h2>
+    <div class="fbtn" style="margin:0"><button class="btn sm" data-act="shopexp">Registar a despesa</button><button class="btn sm pri" data-act="shopclear">Limpar os comprados</button></div></div>
+    ${done.map(shopRow).join('')}</section>` : ''}`;
+  const f = $('#addf');
+  f.addEventListener('submit', e => { e.preventDefault(); addItem(L.id, f.name.value, f.qty.value); f.name.value = ''; f.qty.value = ''; f.name.focus(); });
+  $('#listSel')?.addEventListener('change', e => { S.listId = e.target.value; try { localStorage.setItem('lista', S.listId); } catch {} render(); });
+}
+
+function shopRow(i){
+  return `<div class="it ${i.checked ? 'on' : ''}"><button class="ck2" data-act="tick" data-id="${esc(i.id)}" role="checkbox" aria-checked="${i.checked}" aria-label="${i.checked ? 'Tirar do carrinho' : 'Pôr no carrinho'}: ${esc(i.name)}">${i.checked ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : ''}</button>
+   <button class="itx" data-act="edititem" data-id="${esc(i.id)}"><span class="nm">${esc(i.name)}</span>${i.qty ? `<span class="q">${esc(i.qty)}</span>` : ''}${i.checked && i.checked_by ? `<span class="by">${esc(whoName(i.checked_by))}</span>` : i.added_by && i.added_by !== uid ? `<span class="by">pôs ${esc(personFirst(i.added_by))}</span>` : ''}</button></div>`;
+}
+
+// Escrita otimista: a lista muda logo no ecrã e a base de dados acompanha (no supermercado a rede pode falhar).
+async function shopWrite(fn, undo){
+  try { await fn(); }
+  catch (e) { try { await new Promise(r => setTimeout(r, 800)); await fn(); } catch (e2) { undo && undo(); render(); toast(navigator.onLine ? 'Não foi possível guardar na lista. Tenta de novo.' : 'Sem rede: a alteração não ficou guardada.'); } }
+}
+function addItem(lid, name, qty){
+  name = String(name || '').trim().slice(0, 80); qty = String(qty || '').trim().slice(0, 20);
+  if (!name) return;
+  if (itemsOf(lid).some(i => !i.checked && i.name.toLowerCase() === name.toLowerCase())) { toast(`“${name}” já está na lista`); return; }
+  const tmp = 'tmp-' + Math.random().toString(36).slice(2);
+  const row = {list_id:lid, name: name.charAt(0).toUpperCase() + name.slice(1), qty, section:guessSection(name)};
+  S.items[tmp] = {id:tmp, ...row, checked:false, cleared:false, added_by:uid, created_at:new Date().toISOString()}; render(); focusAdd();
+  shopWrite(async () => { const {data, error} = await sb.from('shopping_items').insert(row).select().single(); if (error) throw error; delete S.items[tmp]; S.items[data.id] = data; render(); focusAdd(); }, () => delete S.items[tmp]);
+}
+const focusAdd = () => { const n = document.querySelector('#addf [name=name]'); if (n && matchMedia('(min-width:721px)').matches) n.focus(); };
+function tick(id){
+  const i = S.items[id]; if (!i || String(id).startsWith('tmp-')) return;
+  const before = {checked:i.checked, checked_by:i.checked_by, checked_at:i.checked_at};
+  const patch = i.checked ? {checked:false, checked_by:null, checked_at:null} : {checked:true, checked_by:uid, checked_at:new Date().toISOString()};
+  Object.assign(i, patch); render();
+  shopWrite(async () => { const {error} = await sb.from('shopping_items').update(patch).eq('id', id); if (error) throw error; }, () => Object.assign(i, before));
+}
+async function clearBought(lid){
+  const done = itemsOf(lid).filter(i => i.checked); if (!done.length) return;
+  const ids = done.map(i => i.id);
+  for (const i of done) i.cleared = true;
+  render();
+  try {
+    const {error} = await sb.from('shopping_items').update({cleared:true}).in('id', ids); if (error) throw error;
+    // limpeza: sugestões só com o que foi comprado nos últimos 6 meses
+    const old = new Date(Date.now() - 183 * 864e5).toISOString();
+    const stale = Object.values(S.items).filter(i => i.list_id === lid && i.cleared && String(i.checked_at || i.created_at) < old).map(i => i.id);
+    if (stale.length) { await sb.from('shopping_items').delete().in('id', stale.slice(0, 200)); for (const s of stale.slice(0, 200)) delete S.items[s]; }
+    toast(`${ids.length} ${ids.length === 1 ? 'artigo tirado' : 'artigos tirados'} da lista`, async () => { const {error: er} = await sb.from('shopping_items').update({cleared:false}).in('id', ids); if (er) throw er; for (const id of ids) if (S.items[id]) S.items[id].cleared = false; render(); });
+  } catch (e) { for (const i of done) i.cleared = false; render(); toast(errMsg(e)); }
+}
+
+function itemSheet(id){
+  const i = S.items[id]; if (!i) return;
+  openSheet(`<h2>${esc(i.name)}</h2><form id="itf">
+   <div class="fl2"><label class="fl">Artigo<input name="name" required maxlength="80" value="${esc(i.name)}" autocomplete="off"></label>
+   <label class="fl">Quantidade<input name="qty" maxlength="20" value="${esc(i.qty)}" placeholder="Ex.: 2, 1 kg" autocomplete="off"></label></div>
+   <label class="fl">Secção<select name="section">${SECTIONS.map(s => `<option ${s === (i.section || 'Outros') ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+   <p class="note" style="margin-top:-4px">${i.added_by ? `Acrescentado por ${esc(whoName(i.added_by))}` : ''}${i.checked && i.checked_by ? `, no carrinho por ${esc(whoName(i.checked_by))}` : ''}.</p>
+   <div class="err" id="ferr"></div>${fbtns('delitem', id)}
+  </form>`, sh => {
+    sh.querySelector('#itf').addEventListener('submit', e => {
+      e.preventDefault(); const f = e.target;
+      const row = {name:f.name.value.trim().slice(0, 80), qty:f.qty.value.trim().slice(0, 20), section:f.section.value};
+      if (!row.name) return;
+      save(() => upd('items', id, row), sh.querySelector('#ferr'));
+    });
+  });
+}
+
+function listMenuSheet(){
+  const L = curList(), lists = listsArr();
+  openSheet(`<h2>Listas</h2>
+  <div class="rows">${lists.map(l => `<div class="r"><span class="t" style="display:grid"><strong>${esc(l.name)}</strong><span>${l.owner === uid ? 'Criada por ti' : `De ${esc(personFirst(l.owner))}`}, ${itemsOf(l.id).filter(i => !i.checked).length} por apanhar</span></span>${l.id === L?.id ? '<span class="lbl">Aberta</span>' : `<button class="btn sm" data-act="openlist" data-id="${esc(l.id)}">Abrir</button>`}</div>`).join('')}</div>
+  <form id="lnf" style="margin-top:14px"><label class="fl">Mudar o nome da lista aberta<input name="name" maxlength="40" value="${esc(L?.name || '')}" autocomplete="off"></label>
+   <div class="fbtn">${L && L.owner === uid ? `<button type="button" class="btn dng" data-act="dellist" data-id="${esc(L.id)}">Apagar esta lista</button>` : ''}<button type="button" class="btn" data-act="newlist" data-name="">Nova lista</button><button class="btn pri">Guardar nome</button></div>
+   <div class="err" id="ferr"></div></form>`, sh => {
+    sh.querySelector('#lnf').addEventListener('submit', e => { e.preventDefault(); const n = e.target.name.value.trim().slice(0, 40); if (n && L) save(() => upd('lists', L.id, {name:n}), sh.querySelector('#ferr')); });
+  });
+}
+async function newList(name){
+  name = String(name || '').trim() || 'Nova lista';
+  if (!name || name === 'Nova lista') { const n = $('#lnf [name=name]'); if (n && n.value.trim() && n.value.trim() !== curList()?.name) name = n.value.trim(); }
+  try { const l = await ins('lists', {name:name.slice(0, 40)}); S.listId = l.id; try { localStorage.setItem('lista', l.id); } catch {} closeSheet(); render(); } catch (e) { toast(errMsg(e)); }
 }
 
 /* =================== estatísticas =================== */
@@ -1487,7 +1647,7 @@ function txSheet(id, preset){
    <div class="fl2"><label class="fl">Valor (€)<input class="big" name="amount" inputmode="decimal" placeholder="0,00" autocomplete="off" value="${t ? esc(toInput(t.amount)) : ''}"></label>
    <label class="fl">Data<input class="big" type="date" name="date" value="${esc(t?.date || today())}" required style="font-size:15px"></label></div>
    ${S.entsOk ? `<label class="fl not-transfer">Entidade<input name="ent" list="entDL" maxlength="60" autocomplete="off" placeholder="Onde compraste ou de quem recebeste, ex.: Continente" value="${esc(entName(t?.entity_id))}"></label>${entDatalist()}` : ''}
-   ${catChips('expense', type === 'expense' ? t?.category_id : null)}${catChips('income', type === 'income' ? t?.category_id : null)}
+   ${catChips('expense', type === 'expense' ? (t?.category_id || preset?.cat) : null)}${catChips('income', type === 'income' ? t?.category_id : null)}
    ${splitHtml}
    <div class="fl2"><label class="fl"><span class="not-transfer">Conta</span><span class="for-transfer">Sai de</span><select name="acc">${accOpts(defAcc)}</select></label>
    <label class="fl for-transfer">Entra em<select name="to">${accOpts(toAcc)}</select></label>
@@ -1755,7 +1915,7 @@ function settleTxSheet(id){
 // Telemóvel: os separadores que não cabem na barra de baixo
 function moreSheet(){
   const np = pending().length;
-  const items = [['recorrentes','Fixos','repeat', np ? `${np} por confirmar` : 'Renda, salário, subscrições'],['entidades','Entidades','tag','Quanto gastas em cada sítio'],['investimentos','Investimentos','trend','Valor, reforços e ganhos'],['contas','Contas e categorias','card','Contas, categorias, regras, definições'],['importar','Importar extrato','list','Ler o Excel do banco']];
+  const items = [['estatisticas','Estatísticas','chart','Gráficos e análises'],['recorrentes','Fixos','repeat', np ? `${np} por confirmar` : 'Renda, salário, subscrições'],['entidades','Entidades','tag','Quanto gastas em cada sítio'],['investimentos','Investimentos','trend','Valor, reforços e ganhos'],['contas','Contas e categorias','card','Contas, categorias, regras, definições'],['importar','Importar extrato','list','Ler o Excel do banco']];
   openSheet(`<h2>Mais</h2><div class="rows">${items.map(([k, l, ic, d]) => `<a class="r" href="#${k}" style="text-decoration:none;color:inherit">${svg(ic)}<span class="t" style="display:grid"><strong>${l}</strong><span>${esc(d)}</span></span>${k === 'recorrentes' && np ? `<span class="badge">${np}</span>` : ''}</a>`).join('')}</div>
   <div class="fbtn"><button type="button" class="btn" data-act="close">Fechar</button></div>`);
 }
@@ -1881,6 +2041,16 @@ document.addEventListener('click', async e => {
   if (a === 'export') return exportCsv();
   if (a === 'gotodo') { e.preventDefault(); S.f.st = 'todo'; S.f.span = 'all'; location.hash = 'movimentos'; if (route() === 'movimentos') { $('#movShell')?.remove(); render(); } return; }
   if (a === 'more') return moreSheet();
+  if (a === 'tick') return tick(id);
+  if (a === 'quickadd') { const L = curList(); if (L) addItem(L.id, b.dataset.name, ''); return; }
+  if (a === 'edititem') return itemSheet(id);
+  if (a === 'delitem') return del('items', id, 'Artigo');
+  if (a === 'shopclear') { const L = curList(); if (L) clearBought(L.id); return; }
+  if (a === 'shopexp') { const sup = catList('expense').find(c => /supermerc/i.test(c.name)); return txSheet(null, {type:'expense', cat:sup?.id}); }
+  if (a === 'listmenu') return listMenuSheet();
+  if (a === 'openlist') { S.listId = id; try { localStorage.setItem('lista', id); } catch {} closeSheet(); return render(); }
+  if (a === 'newlist') return newList(b.dataset.name);
+  if (a === 'dellist') { S.listId = null; try { localStorage.removeItem('lista'); } catch {} return del('lists', id, 'Lista'); }
   if (a === 'extpay') return extPaySheet(id || '');
   if (a === 'exthist') return extHistSheet(id);
   if (a === 'delesh') { const x = {...S.esh[id]}; closeSheet(); try { await rem('esh', id); toast('Pagamento apagado', () => ins('esh', x)); } catch (er) { toast(errMsg(er)); } return; }

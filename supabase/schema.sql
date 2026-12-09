@@ -437,13 +437,70 @@ create policy "own rows" on public.entity_shares for all to authenticated
 -- Regras de importação: "este movimento é um acerto com a pessoa da regra" (ex.: MB WAY do Rui)
 alter table public.import_rules add column if not exists settles boolean not null default false;
 
+-- =====================================================================
+-- LISTA DE COMPRAS (v14): listas partilhadas com as pessoas da casa
+-- =====================================================================
+-- Uma lista pertence a quem a criou e é vista e editada por essa pessoa e por quem está ligado a ela
+-- (as pessoas da casa, em Partilhado). Os artigos seguem a lista.
+create table if not exists public.shopping_lists (
+  id         uuid primary key default gen_random_uuid(),
+  owner      uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name       text not null check (char_length(name) between 1 and 40),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.shopping_items (
+  id         uuid primary key default gen_random_uuid(),
+  list_id    uuid not null references public.shopping_lists(id) on delete cascade,
+  name       text not null check (char_length(name) between 1 and 80),
+  qty        text not null default '' check (char_length(qty) <= 20),
+  section    text not null default '' check (char_length(section) <= 30),
+  checked    boolean not null default false,
+  checked_by uuid references auth.users(id) on delete set null,
+  checked_at timestamptz,
+  cleared    boolean not null default false,       -- já comprado e tirado da lista (fica para sugestões)
+  added_by   uuid default auth.uid() references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists shopping_items_list on public.shopping_items (list_id);
+
+create or replace function public.can_use_list(l uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.shopping_lists s
+                 where s.id = l and (s.owner = auth.uid() or public.is_connected(auth.uid(), s.owner)));
+$$;
+
+alter table public.shopping_lists enable row level security;
+drop policy if exists "owner or household reads" on public.shopping_lists;
+create policy "owner or household reads" on public.shopping_lists for select to authenticated
+  using (owner = (select auth.uid()) or public.is_connected((select auth.uid()), owner));
+drop policy if exists "owner creates" on public.shopping_lists;
+create policy "owner creates" on public.shopping_lists for insert to authenticated
+  with check (owner = (select auth.uid()));
+drop policy if exists "owner or household renames" on public.shopping_lists;
+create policy "owner or household renames" on public.shopping_lists for update to authenticated
+  using (owner = (select auth.uid()) or public.is_connected((select auth.uid()), owner))
+  with check (owner = (select auth.uid()) or public.is_connected((select auth.uid()), owner));
+drop policy if exists "owner deletes" on public.shopping_lists;
+create policy "owner deletes" on public.shopping_lists for delete to authenticated
+  using (owner = (select auth.uid()));
+-- o dono de uma lista não muda
+revoke update on public.shopping_lists from authenticated;
+grant update (name) on public.shopping_lists to authenticated;
+
+alter table public.shopping_items enable row level security;
+drop policy if exists "list members" on public.shopping_items;
+create policy "list members" on public.shopping_items for all to authenticated
+  using (public.can_use_list(list_id))
+  with check (public.can_use_list(list_id));
+
 -- ---------------------------------------------------------------------
 -- Sincronização em tempo real entre telemóvel e computador
 -- ---------------------------------------------------------------------
 do $$
 declare t text;
 begin
-  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits','import_rules','entities','valuations','entity_shares'] loop
+  foreach t in array array['accounts','categories','recurring','transactions','profiles','connections','splits','import_rules','entities','valuations','entity_shares','shopping_lists','shopping_items'] loop
     if not exists (select 1 from pg_publication_tables
                    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
       execute format('alter publication supabase_realtime add table public.%I', t);
