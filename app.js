@@ -1,6 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-const VERSION = '16';
+const VERSION = '17';
 import { TEMPLATES, detectTemplate, matchRule, suggestPattern, niceName, importKey, norm } from './bancos.js';
 
 /* =================== utilitários =================== */
@@ -608,10 +608,11 @@ function renderBulk(){
   const box = $('#mbulk'); if (!box) return;
   const n = S.sel.size;
   if (!n) { box.innerHTML = ''; return; }
-  const catOptsAll = ['expense','income'].map(tp => `<optgroup label="${tp === 'expense' ? 'Despesas' : 'Receitas'}">${catList(tp).map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+  const keepCat = $('#bkCat')?.value || '', keepEnt = $('#bkEnt')?.value || '';
+  const catOptsAll = catOpts(['expense','income'], keepCat);
   box.innerHTML = `<div class="bulk"><b>${n} ${n === 1 ? 'selecionado' : 'selecionados'}</b>
    <select id="bkCat" aria-label="Categoria a aplicar"><option value="">Categoria (manter)</option>${catOptsAll}</select>
-   ${S.entsOk ? `<input id="bkEnt" list="entDL" maxlength="60" placeholder="Entidade (manter)" aria-label="Entidade a aplicar" autocomplete="off">${entDatalist()}` : ''}
+   ${S.entsOk ? `<input id="bkEnt" list="entDL" maxlength="60" placeholder="Entidade (manter)" value="${esc(keepEnt)}" aria-label="Entidade a aplicar" autocomplete="off">${entDatalist()}` : ''}
    <button class="btn sm pri" data-act="bulkapply">Aplicar</button><button class="btn sm" data-act="bulkclear">Limpar seleção</button></div>`;
 }
 
@@ -1213,7 +1214,7 @@ function entSheet(id){
   const allN = Object.values(S.txs).filter(t => t.entity_id === id).length;
   const out = txs.filter(t => t.type === 'expense').reduce((s, t) => s + myShare(t), 0), inn = txs.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
   const others = entList().filter(x => x.id !== id);
-  const catOptsAll = ['expense','income'].map(tp => `<optgroup label="${tp === 'expense' ? 'Despesas' : 'Receitas'}">${catList(tp).map(c => `<option value="${esc(c.id)}" ${c.id === e.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+  const catOptsAll = catOpts(['expense','income'], e.category_id);
   openSheet(`<h2>${esc(e.name)}</h2>
   <p class="csub" style="margin-top:-8px">Em ${y}: ${out ? `gastaste ${esc(fmt(out))}` : ''}${out && inn ? ' e ' : ''}${inn ? `recebeste ${esc(fmt(inn))}` : ''}${!out && !inn ? 'sem movimentos' : ''}${txs.length ? `, em ${txs.length} ${txs.length === 1 ? 'movimento' : 'movimentos'}` : ''}.</p>
   <form id="enf">
@@ -1377,7 +1378,7 @@ function vImport(m){
 function impRow(r){
   const fr = friends(), out = r.type === 'expense';
   const others = accList().filter(a => a.id !== IMP.accId);
-  const catSel = `<select data-f="cat" aria-label="Categoria ou transferência"><option value="">Sem categoria</option><optgroup label="${out ? 'Despesa' : 'Receita'}">${catList(r.type).map(c => `<option value="${esc(c.id)}" ${!r.xfer && c.id === r.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>${others.length ? `<optgroup label="Transferência entre contas tuas">${others.map(a => `<option value="acc:${esc(a.id)}" ${r.xfer === a.id ? 'selected' : ''}>${out ? 'Para' : 'De'} ${esc(a.name)}</option>`).join('')}</optgroup>` : ''}${S.eshOk && S.entsOk ? `<optgroup label="Acerto com uma pessoa"><option value="settle" ${r.settle ? 'selected' : ''}>${out ? 'Paguei a minha parte a esta pessoa' : 'Esta pessoa pagou-me a parte dela'}</option></optgroup>` : ''}</select>`;
+  const catSel = `<select data-f="cat" aria-label="Categoria ou transferência"><option value="">Sem categoria</option><optgroup label="${out ? 'Despesa' : 'Receita'}">${catList(r.type).map(c => `<option value="${esc(c.id)}" ${!r.xfer && c.id === r.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new:${r.type}">+ Nova categoria…</option></optgroup>${others.length ? `<optgroup label="Transferência entre contas tuas">${others.map(a => `<option value="acc:${esc(a.id)}" ${r.xfer === a.id ? 'selected' : ''}>${out ? 'Para' : 'De'} ${esc(a.name)}</option>`).join('')}</optgroup>` : ''}${S.eshOk && S.entsOk ? `<optgroup label="Acerto com uma pessoa"><option value="settle" ${r.settle ? 'selected' : ''}>${out ? 'Paguei a minha parte a esta pessoa' : 'Esta pessoa pagou-me a parte dela'}</option></optgroup>` : ''}</select>`;
   const split = out && fr.length && !r.xfer && !r.settle ? `<select data-f="withP" aria-label="Dividir com"><option value="">Não dividir</option>${fr.map(p => `<option value="${esc(p)}" ${p === r.withP ? 'selected' : ''}>Dividir com ${esc(personFirst(p))}</option>`).join('')}</select>
     <label class="pctl" ${r.withP ? '' : 'hidden'}><input data-f="pct" inputmode="decimal" value="${esc(String(r.pct).replace('.', ','))}" aria-label="A minha parte em %">% meu</label>` : '';
   const ruleLine = r.rule
@@ -1509,7 +1510,7 @@ function vRules(){
 
 function ruleSheet(id){
   const r = id ? S.rules[id] : null, fr = friends();
-  const catOptsAll = ['expense','income'].map(t => `<optgroup label="${t === 'expense' ? 'Despesas' : 'Receitas'}">${catList(t).map(c => `<option value="${esc(c.id)}" ${c.id === r?.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+  const catOptsAll = catOpts(['expense','income'], r?.category_id);
   openSheet(`<h2>${r ? 'Editar regra' : 'Nova regra'}</h2><form id="rlf" data-split="${r?.split_with ? '1' : ''}">
    <label class="fl">Quando a descrição do banco contém<input name="pattern" required maxlength="80" value="${esc(r?.pattern || '')}" placeholder="Ex.: CONTINENTE" autocomplete="off" style="text-transform:uppercase"></label>
    <label class="chk"><input type="checkbox" name="ignore" ${r?.ignore ? 'checked' : ''}> Ignorar estes movimentos (não importar)</label>
@@ -1625,7 +1626,9 @@ document.addEventListener('keydown', e => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-act]')) { e.preventDefault(); e.target.click(); }
 });
 
-const catChips = (type, sel) => `<div class="fl for-${type}" style="margin-bottom:4px">Categoria</div><div class="chips for-${type}" role="radiogroup" aria-label="Categoria">${catList(type).map(c => `<label><input type="radio" name="cat_${type}" value="${esc(c.id)}" ${c.id === sel ? 'checked' : ''}>${dot(c.color)}${esc(c.name)}</label>`).join('')}</div>`;
+const catChips = (type, sel) => `<div class="fl for-${type}" style="margin-bottom:4px">Categoria</div><div class="chips for-${type}" role="radiogroup" aria-label="Categoria">${catList(type).map(c => `<label><input type="radio" name="cat_${type}" value="${esc(c.id)}" ${c.id === sel ? 'checked' : ''}>${dot(c.color)}${esc(c.name)}</label>`).join('')}<button type="button" class="chip-add" data-act="catnew" data-type="${type}">+ Nova</button></div>`;
+// Opções de categoria para listas de escolha, com "+ Nova categoria…" no fim de cada grupo.
+const catOpts = (types, sel) => types.map(tp => `<optgroup label="${tp === 'expense' ? 'Despesas' : 'Receitas'}">${catList(tp).map(c => `<option value="${esc(c.id)}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new:${tp}">+ Nova categoria de ${tp === 'expense' ? 'despesa' : 'receita'}…</option></optgroup>`).join('');
 const accOpts = sel => accList().concat(sel && S.accounts[sel]?.archived ? [S.accounts[sel]] : []).map(a => `<option value="${esc(a.id)}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
 const segType = (types, cur) => `<div class="seg">${types.map(([v, l]) => `<label><input type="radio" name="type" value="${v}" ${v === cur ? 'checked' : ''}>${l}</label>`).join('')}</div>`;
 const fbtns = (delAct, id) => `<div class="fbtn">${delAct ? `<button type="button" class="btn dng" data-act="${delAct}" data-id="${esc(id)}">Apagar</button>` : ''}<button type="button" class="btn" data-act="close">Cancelar</button><button class="btn pri">Guardar</button></div>`;
@@ -1787,6 +1790,77 @@ function accSheet(id){
       save(() => id ? upd('accounts', id, row) : ins('accounts', row), err);
     });
   });
+}
+
+/* ---------- criar categorias em qualquer sítio ---------- */
+// Grava uma categoria nova (ou devolve a que já existe com o mesmo nome) sem redesenhar o ecrã,
+// para não perder o que estava a ser preenchido.
+async function addCat(name, type){
+  const ex = catList(type).find(c => c.name.toLowerCase() === name.toLowerCase()); if (ex) return ex;
+  const row = {name, type, color:PALETTE[catList().length % PALETTE.length], icon:iconOf({name, type})};
+  const data = await q('categories', r => sb.from('categories').insert(r).select().single(), row);
+  S.categories[data.id] = data; return data;
+}
+// Pequeno campo "Nome + Criar" no lugar de um botão ou de uma lista de escolha.
+function catNewInline(anchor, type, onDone){
+  if (anchor.nextElementSibling?.classList.contains('newcat')) return anchor.nextElementSibling.querySelector('input').focus();
+  const box = document.createElement('span'); box.className = 'newcat';
+  box.innerHTML = `<input maxlength="40" autocomplete="off" placeholder="Nova categoria de ${type === 'expense' ? 'despesa' : 'receita'}" aria-label="Nome da nova categoria"><button type="button" class="btn sm pri">Criar</button><button type="button" class="btn sm" aria-label="Cancelar">×</button>`;
+  anchor.hidden = true; anchor.after(box);
+  const inp = box.querySelector('input'), [ok, no] = box.querySelectorAll('button');
+  const close = () => { box.remove(); anchor.hidden = false; };
+  const go = async () => {
+    const name = inp.value.trim(); if (!name) return inp.focus();
+    ok.disabled = true;
+    try { const c = await addCat(name, type); close(); onDone(c); toast(`Categoria “${c.name}” criada`); }
+    catch (er) { ok.disabled = false; toast(errMsg(er)); }
+  };
+  ok.addEventListener('click', go); no.addEventListener('click', close);
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
+  inp.focus();
+}
+// Nas listas de escolha, "+ Nova categoria…" abre o campo e, depois de criar, fica escolhida.
+document.addEventListener('focusin', e => { if (e.target.tagName === 'SELECT') e.target.dataset.prev = e.target.value; });
+document.addEventListener('change', e => {
+  const sel = e.target; if (sel.tagName !== 'SELECT' || !sel.value.startsWith('__new:')) return;
+  e.stopImmediatePropagation();
+  const type = sel.value.slice(6); sel.value = sel.dataset.prev || '';
+  catNewInline(sel, type, c => {
+    document.querySelectorAll(`select option[value="__new:${type}"]`).forEach(o => { const n = document.createElement('option'); n.value = c.id; n.textContent = c.name; o.before(n); });
+    sel.value = c.id; sel.dataset.prev = c.id; sel.dispatchEvent(new Event('change', {bubbles:true}));
+  });
+}, true);
+
+/* ---------- apagar categorias (mesmo as que estão em uso) ---------- */
+function catUse(id){
+  const n = o => Object.values(o).filter(x => x.category_id === id).length;
+  return {txs:n(S.txs), rec:n(S.recurring), rules:n(S.rules), ents:n(S.ents)};
+}
+function delCatSheet(id){
+  const c = S.categories[id]; if (!c) return;
+  const u = catUse(id);
+  if (!u.txs && !u.rec && !u.rules && !u.ents) return del('categories', id, 'Categoria');
+  const parts = [u.txs && `${u.txs} ${u.txs === 1 ? 'movimento' : 'movimentos'}`, u.rec && `${u.rec} ${u.rec === 1 ? 'fixo' : 'fixos'}`, u.rules && `${u.rules} ${u.rules === 1 ? 'regra de importação' : 'regras de importação'}`, u.ents && `${u.ents} ${u.ents === 1 ? 'entidade' : 'entidades'} (categoria habitual)`].filter(Boolean);
+  const others = catList(c.type).filter(x => x.id !== id);
+  openSheet(`<h2>Apagar “${esc(c.name)}”</h2>
+   <p class="note" style="margin-top:0">Esta categoria está em ${esc(andList(parts))}. Escolhe para onde passam antes de a apagar.</p>
+   <label class="fl">Passar para<select id="dcTo">${others.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}<option value="">Ficar sem categoria</option></select></label>
+   <div class="err" id="ferr"></div>
+   <div class="fbtn"><button type="button" class="btn" data-act="close">Cancelar</button><button type="button" class="btn dng" data-act="delcatgo" data-id="${esc(id)}">Apagar categoria</button></div>`);
+}
+async function delCatGo(id, btn){
+  const c = S.categories[id], to = $('#dcTo')?.value || null; btn.disabled = true;
+  try {
+    const sets = [['txs','transactions',true], ['recurring','recurring',true], ['rules','import_rules',S.rulesOk], ['ents','entities',S.entsOk]];
+    for (const [k, table, ok] of sets) {
+      if (!ok || !Object.values(S[k]).some(x => x.category_id === id)) continue;
+      const {error} = await sb.from(table).update({category_id:to}).eq('category_id', id); if (error) throw error;
+      for (const x of Object.values(S[k])) if (x.category_id === id) x.category_id = to;
+    }
+    if (S.f.cat === id) S.f.cat = ''; if (S.entCat === id) S.entCat = '';
+    closeSheet(); await rem('categories', id);
+    toast(`Categoria “${c.name}” apagada${to ? `. O que lá estava passou para ${S.categories[to].name}` : ''}`);
+  } catch (er) { btn.disabled = false; const el = $('#ferr'); if (el) el.textContent = errMsg(er); else toast(errMsg(er)); }
 }
 
 function catSheet(id, typeNew){
@@ -2045,7 +2119,7 @@ $('#toastU').addEventListener('click', async () => { $('#toast').classList.remov
 async function del(k, id, label){
   const row = {...S[k][id]};
   closeSheet();
-  try { await rem(k, id); toast(`${label} apagado`, () => ins(k, row)); }
+  try { await rem(k, id); toast(`${label} ${/a$/.test(label) ? 'apagada' : 'apagado'}`, () => ins(k, row)); }
   catch (e) { toast(errMsg(e)); }
 }
 // Apagar um movimento que eu dividi apaga também a divisão (a outra pessoa deixa de a ver).
@@ -2128,11 +2202,13 @@ document.addEventListener('click', async e => {
   if (a === 'archacc') { const ar = !S.accounts[id].archived; closeSheet(); try { await upd('accounts', id, {archived:ar}); toast(ar ? 'Conta arquivada' : 'Conta reativada'); } catch (er) { toast(errMsg(er)); } return; }
   if (a === 'newcat') return catSheet(null, b.dataset.type);
   if (a === 'editcat') return catSheet(id);
-  if (a === 'delcat') {
-    const n = Object.values(S.txs).filter(t => t.category_id === id).length + Object.values(S.recurring).filter(r => r.category_id === id).length;
-    if (n) { $('#ferr').textContent = `Esta categoria tem ${n} ${n === 1 ? 'movimento' : 'movimentos'}. Muda-lhe o nome em vez de a apagar.`; return; }
-    return del('categories', id, 'Categoria');
-  }
+  if (a === 'delcat') return delCatSheet(id);
+  if (a === 'delcatgo') return delCatGo(id, b);
+  if (a === 'catnew') return catNewInline(b, b.dataset.type, c => {
+    const lab = document.createElement('label');
+    lab.innerHTML = `<input type="radio" name="cat_${c.type}" value="${esc(c.id)}">${dot(c.color)}${esc(c.name)}`;
+    b.before(lab); const r = lab.querySelector('input'); r.checked = true; r.dispatchEvent(new Event('change', {bubbles:true}));
+  });
   if (a === 'newrec') return recSheet();
   if (a === 'editrec') return recSheet(id);
   if (a === 'delrec') return del('recurring', id, 'Movimento fixo');

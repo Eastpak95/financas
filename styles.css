@@ -350,3 +350,11 @@ nav.bot button.nl{background:none;border:0;font:inherit;width:100%;cursor:pointe
 .itx .by{margin-left:auto;font-size:12.5px;color:var(--mute);white-space:nowrap}
 .it.on .nm{text-decoration:line-through;color:var(--mute)}
 @media(max-width:720px){.addbar{top:max(6px,env(safe-area-inset-top))}.addbar .qty{flex-basis:64px}}
+
+/* Criar categoria no momento */
+.chips .chip-add{min-height:32px;padding:0 12px;border:1px dashed var(--line);border-radius:999px;background:transparent;color:var(--mute);font:inherit;font-size:13.5px;cursor:pointer}
+.chips .chip-add:hover{background:var(--hover);color:var(--ink)}
+.newcat{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;max-width:100%}
+.newcat input{min-width:0;flex:1 1 160px;height:32px;padding:0 10px;border:1px solid var(--acc);border-radius:8px;font:inherit;font-size:13.5px;background:var(--card)}
+.chips .newcat{flex-basis:100%}
+.fl .newcat{display:flex;margin-top:6px}

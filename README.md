@@ -159,6 +159,11 @@ Assim, os links dos emails de confirmação e de recuperação da palavra-passe 
 
 ## Atualizar a aplicação
 
+**Para a versão 17 (criar e apagar categorias):** não há nada a mudar no Supabase. No GitHub carrega `app.js`,
+`styles.css`, `sw.js` e `README.md`. Podes criar uma categoria nova no próprio formulário (botão “+ Nova” ou
+“+ Nova categoria…” nas listas de escolha). Ao apagar uma categoria em uso, escolhes para onde passam os movimentos,
+fixos, regras de importação e entidades que a usavam.
+
 **Para a versão 16 (novas frequências nos fixos):** volta a correr o `supabase/schema.sql` no SQL Editor do
 Supabase (não apaga nada; passa a aceitar Quinzenal, Trimestral e Semestral). No GitHub carrega `app.js`, `sw.js`,
 `README.md` e `supabase/schema.sql`.
