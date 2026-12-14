@@ -10,5 +10,5 @@
 // Estas chaves podem ficar públicas: quem protege os dados são as regras de acesso
 // do ficheiro supabase/schema.sql. NUNCA coloques aqui a chave "secret" / "service_role".
 
-export const SUPABASE_URL = 'COLA_AQUI_O_PROJECT_URL';
-export const SUPABASE_KEY = 'COLA_AQUI_A_CHAVE_PUBLISHABLE';
+export const SUPABASE_URL = 'https://ueeoxbczhmzhphlracqb.supabase.co';
+export const SUPABASE_KEY = 'sb_publishable_iXIGdKWigSmD6gOdZSKS-g_A-yo3rGg';
