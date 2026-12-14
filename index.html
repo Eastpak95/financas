@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanças</title>
-<meta name="theme-color" content="#F8F8F9">
+<meta name="theme-color" content="#FFF7F2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -12,16 +12,19 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div id="authView" class="auth" hidden></div>
 <div id="appView" class="app" hidden>
  <nav class="side" aria-label="Principal">
-  <div class="brand"><b>Finanças</b><span id="whoName"></span></div>
+  <div class="brand"><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="12" width="3.2" height="7" rx="1.2"/><rect x="10.4" y="8" width="3.2" height="11" rx="1.2"/><rect x="15.8" y="5" width="3.2" height="14" rx="1.2"/></svg></span><b>Finanças</b></div>
   <div id="navS"></div>
   <button class="btn pri newtx" data-act="newtx"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Novo movimento</button>
-  <div class="foot"><span>Sessão iniciada</span><b id="whoEmail"></b><button class="btn sm" data-act="profile">Mudar o nome</button><button class="btn sm" data-act="logout">Terminar sessão</button><span id="appVer"></span></div>
+  <div class="foot"><button class="who" data-act="profile" title="Mudar o nome"><span class="av" id="whoAv"></span><span class="wt"><b id="whoName"></b><span id="whoEmail"></span></span></button><div class="fa"><button class="link" data-act="logout">Terminar sessão</button><span id="appVer"></span></div></div>
  </nav>
  <main id="main"><div class="status">A carregar…</div></main>
 </div>

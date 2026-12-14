@@ -11,11 +11,12 @@ gráficos mensais, pesquisa e filtros, exportação para CSV e **despesas partil
 
 1. Em **Partilhado → Adicionar pessoa**, escreve o email com que a outra pessoa criou conta nesta aplicação.
    Ela vê o pedido na página Partilhado dela e carrega em **Aceitar**.
-2. Ao registar uma despesa, escolhe **Dividir com** e a percentagem que é tua (por defeito, metade).
+2. Ao registar uma despesa, toca em **Dividir esta despesa**, escolhe a pessoa e diz quanto ela paga:
+   **por percentagem** (ex.: 50%) ou **por valor** (ex.: 25,00 €). Podes mudar entre os dois a qualquer momento.
 3. A conta de onde pagaste desce pelo valor total, mas nos teus gráficos só conta a tua parte.
-   A parte da outra pessoa aparece-lhe automaticamente como despesa dela ("Despesas partilhadas").
-4. A página **Partilhado** mostra quem deve quanto a quem. Quando alguém paga, usa **Acertar contas**:
-   o acerto muda o saldo da conta escolhida mas não conta como receita nem despesa.
+4. A página **Partilhado** mostra quem deve quanto a quem. Quando pagas o que deves, usa **Acertar contas**,
+   escolhe a conta de onde sai o dinheiro e dá-lhe categoria, entidade e nota. **É esse pagamento que conta
+   como despesa tua**, nesse dia e com essa categoria. O que recebes de volta não conta como receita.
 
 Só quem registou uma despesa dividida a pode alterar ou apagar. A outra pessoa vê-a, mas não a muda.
 
@@ -158,6 +159,12 @@ Assim, os links dos emails de confirmação e de recuperação da palavra-passe 
 ---
 
 ## Atualizar a aplicação
+
+**Para a versão 18 (dividir por valor, pagamentos com categoria, aspeto pêssego):** volta a correr o
+`supabase/schema.sql` no SQL Editor do Supabase (não apaga nada; acrescenta a divisão por valor nos fixos).
+No GitHub carrega `app.js`, `styles.css`, `index.html`, `manifest.webmanifest`, `sw.js`, `README.md` e
+`supabase/schema.sql`.
+Os pagamentos que já tinhas feito no Partilhado aparecem em Movimentos como "por classificar": dá-lhes categoria.
 
 **Para a versão 17 (criar e apagar categorias):** não há nada a mudar no Supabase. No GitHub carrega `app.js`,
 `styles.css`, `sw.js` e `README.md`. Podes criar uma categoria nova no próprio formulário (botão “+ Nova” ou

@@ -507,6 +507,11 @@ alter table public.recurring add column if not exists ext_shares jsonb not null 
 -- =====================================================================
 -- FREQUÊNCIAS (v16): quinzenal, trimestral e semestral
 -- =====================================================================
+-- v18: dividir fixos por valor (cada pessoa paga sempre o mesmo) em vez de percentagem
+alter table public.recurring add column if not exists split_mode text check (split_mode is null or split_mode in ('pct','amount'));
+alter table public.recurring add column if not exists split_amount bigint check (split_amount is null or split_amount > 0);   -- cêntimos que paga a pessoa da casa
+alter table public.transactions add column if not exists split_mode text check (split_mode is null or split_mode in ('pct','amount'));   -- como foi dividido (para voltar a mostrar igual)
+
 alter table public.recurring drop constraint if exists recurring_freq_check;
 alter table public.recurring add constraint recurring_freq_check
   check (freq in ('weekly','biweekly','monthly','quarterly','semiannual','yearly'));
